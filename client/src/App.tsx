@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 
 import {
   UnresolvedRuleError,
@@ -65,6 +65,12 @@ type PairSide = 'left' | 'right';
 type PairingSelection = {
   left: number[];
   right: number[];
+};
+
+type TableActionFlash = {
+  playerId: string;
+  label: string;
+  sequence: number;
 };
 
 function samePair(first: PairEvaluation, second: PairEvaluation): boolean {
@@ -264,10 +270,11 @@ function LockedGrouping({
   );
 }
 
-function PlayerSeat({ state, viewerId, player }: {
+function PlayerSeat({ state, viewerId, player, actionFlash }: {
   state: RoundState;
   viewerId: string;
   player: PlayerRoundState;
+  actionFlash: TableActionFlash | null;
 }) {
   const isDealer = player.id === state.dealerId;
   const actionable = isActionable(state, player.id);
@@ -289,6 +296,9 @@ function PlayerSeat({ state, viewerId, player }: {
 
   return (
     <section className={`player-seat seat-${player.id} ${active ? 'active-seat' : ''} ${isTarget ? 'target-seat' : ''} ${isDealer ? 'dealer-seat' : ''}`}>
+      {actionFlash?.playerId === player.id && (
+        <div className="table-action-flash" key={actionFlash.sequence}>{actionFlash.label}</div>
+      )}
       <div className="seat-heading">
         <div>
           <strong>{playerName(player.id)}</strong>
@@ -442,6 +452,13 @@ export default function App() {
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
   const [showdownRevealCount, setShowdownRevealCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [actionFlash, setActionFlash] = useState<TableActionFlash | null>(null);
+
+  useEffect(() => {
+    if (!actionFlash) return undefined;
+    const timer = window.setTimeout(() => setActionFlash(null), 1050);
+    return () => window.clearTimeout(timer);
+  }, [actionFlash]);
 
   const startRound = () => {
     const ids = Array.from({ length: playerCount }, (_, index) => `p${index + 1}`);
@@ -462,6 +479,15 @@ export default function App() {
     setCounterReveal(undefined);
     setShowdownRevealCount(0);
     setErrorMessage(null);
+    setActionFlash(null);
+  };
+
+  const showActionFlash = (playerId: string, label: string) => {
+    setActionFlash((current) => ({
+      playerId,
+      label,
+      sequence: (current?.sequence ?? 0) + 1,
+    }));
   };
 
   const dispatch = (action: RoundAction) => {
@@ -469,6 +495,32 @@ export default function App() {
     try {
       const nextRound = dispatchRound(round, action);
       setRound(nextRound);
+      if (action.type === 'DECLARE') {
+        showActionFlash(
+          action.actorId,
+          action.declaration === 'open' ? '开牌' : action.declaration === 'closed' ? '密牌' : '强攻'
+        );
+      } else if (action.type === 'DEALER_DECIDE') {
+        const target = round.currentTargetId ? round.players[round.currentTargetId] : undefined;
+        const label = action.decision === 'pass'
+          ? '过'
+          : action.decision === 'kill'
+            ? '杀'
+            : action.decision === 'compare'
+              ? '比牌'
+              : target?.stage === 'waiting-counter-dealer'
+                ? '认罚'
+                : '认输';
+        showActionFlash(action.actorId, label);
+      } else if (action.type === 'PLAYER_RESPOND') {
+        const target = round.players[action.actorId];
+        const label = action.response === 'counter'
+          ? '反攻'
+          : target.dealerAction === 'pass'
+            ? '同意过'
+            : '同意';
+        showActionFlash(action.actorId, label);
+      }
       if (action.type === 'SHOWDOWN') {
         const showdownCount = nextRound.results.filter(resultNeedsShowdown).length;
         setShowdownRevealCount(Math.min(1, showdownCount));
@@ -771,7 +823,13 @@ export default function App() {
               <span>水鱼</span>
             </div>
             {round.playerOrder.map((id) => (
-              <PlayerSeat key={id} state={round} viewerId={viewerId} player={round.players[id]} />
+              <PlayerSeat
+                key={id}
+                state={round}
+                viewerId={viewerId}
+                player={round.players[id]}
+                actionFlash={actionFlash}
+              />
             ))}
           </section>
 
