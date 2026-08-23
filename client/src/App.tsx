@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 
 import {
   GROUPINGS,
@@ -151,6 +151,22 @@ function CardView({ card, hidden = false, compact = false, marker }: {
       {marker && <span className="card-marker">{marker}</span>}
       <span className="card-rank">{card.rank}</span>
       <span className="card-suit">{SUIT_SYMBOL[card.suit]}</span>
+    </div>
+  );
+}
+
+function FanHand({ cards }: { cards: Card[] }) {
+  return (
+    <div className="fan-hand" aria-label="四张手牌">
+      {cards.map((card, index) => (
+        <div
+          className="fan-card"
+          key={`${card.suit}-${card.rank}`}
+          style={{ '--fan-index': index } as CSSProperties}
+        >
+          <CardView card={card} />
+        </div>
+      ))}
     </div>
   );
 }
@@ -600,6 +616,7 @@ export default function App() {
                 </div>
                 {viewer.hand.isWaterFish && <span className="water-fish-badge large">水鱼</span>}
               </div>
+              <FanHand cards={viewer.cards} />
               <div className="locked-pairs">
                 <PairSummary title="大扑" pair={viewer.hand.bigPair} />
                 <PairSummary title="小扑" pair={viewer.hand.smallPair} />

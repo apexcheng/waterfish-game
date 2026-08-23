@@ -364,6 +364,25 @@ select,
   gap: 4px;
 }
 
+.fan-hand {
+  position: relative;
+  width: min(280px, 90vw);
+  height: 130px;
+  margin: 10px auto 0;
+}
+
+.fan-card {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform-origin: 50% 100%;
+  transform: translateX(-50%) rotate(calc((var(--fan-index) - 1.5) * 10deg));
+}
+
+.fan-card .playing-card {
+  width: 68px;
+}
+
 .seat-cards {
   margin-top: 7px;
 }
