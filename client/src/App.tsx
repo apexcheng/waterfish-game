@@ -377,11 +377,13 @@ export default function App() {
       return (
         <>
           <div className="action-title">{playerName(viewer.id)} · 真人分扑组牌</div>
-          <div className="selectable-cards hand-fan">
+          <p className="action-hint">按顺序点击四张牌：前两张组成左扑，后两张组成右扑。系统自动判断大小扑。</p>
+          <div className="selectable-cards hand-fan selectable-fan">
             {viewer.cards.map((card, index) => (
-              <button key={`${card.suit}-${card.rank}`} className={selectedCards.includes(index) ? 'selected-card' : ''}
+              <button key={`${card.suit}-${card.rank}`} className={`${selectedCards.includes(index) ? 'selected-card' : ''} fan-select-card`}
                 onClick={() => setPairSelection((value) => ({ ...value, [viewer.id]: selectedCards.includes(index) ? selectedCards.filter((item) => item !== index) : [...selectedCards, index] }))}>
-                <CardView card={card} compact />
+                <CardView card={card} />
+                {selectedCards.includes(index) && <span>{selectedCards.indexOf(index) < 2 ? '左扑' : '右扑'}</span>}
               </button>
             ))}
           </div>

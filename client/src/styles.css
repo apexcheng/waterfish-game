@@ -383,6 +383,39 @@ select,
   width: 68px;
 }
 
+.selectable-fan {
+  position: relative;
+  justify-content: center;
+  height: 120px;
+  margin: 8px auto;
+}
+
+.fan-select-card {
+  cursor: pointer;
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 4px;
+  transform: translateY(calc(var(--fan-index, 0) * 0px));
+}
+
+.fan-select-card:nth-child(1) { transform: rotate(-15deg); }
+.fan-select-card:nth-child(2) { transform: rotate(-5deg); }
+.fan-select-card:nth-child(3) { transform: rotate(5deg); }
+.fan-select-card:nth-child(4) { transform: rotate(15deg); }
+
+.fan-select-card span {
+  position: absolute;
+  top: -8px;
+  right: -4px;
+  border-radius: 999px;
+  background: #e4b85e;
+  color: #182019;
+  padding: 2px 5px;
+  font-size: 9px;
+  font-weight: 900;
+}
+
 .seat-cards {
   margin-top: 7px;
 }
