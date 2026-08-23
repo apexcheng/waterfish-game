@@ -270,18 +270,22 @@ function PlayerSeat({ state, viewerId, player }: {
   player: PlayerRoundState;
 }) {
   const isDealer = player.id === state.dealerId;
-  const active = isActionable(state, player.id);
+  const actionable = isActionable(state, player.id);
+  const simultaneousPhase = state.phase === 'PAIRING' || state.phase === 'DECLARING';
+  const active = actionable && (!simultaneousPhase || player.id === viewerId);
+  const status = statusLabel(state, player);
+  const showStatus = active || Boolean(player.hand?.isWaterFish || player.declaration || player.stage);
 
   return (
     <section className={`player-seat seat-${player.id} ${active ? 'active-seat' : ''} ${isDealer ? 'dealer-seat' : ''}`}>
       <div className="seat-heading">
         <div>
           <strong>{playerName(player.id)}</strong>
-          <span className="role-badge">{isDealer ? '庄' : '闲'}</span>
+          {isDealer && <span className="role-badge">庄</span>}
         </div>
         {active && <span className="turn-dot">待操作</span>}
       </div>
-      <div className="seat-status">{statusLabel(state, player)}</div>
+      {showStatus && <div className="seat-status">{status}</div>}
       <div className="seat-cards">
         {player.cards.map((card, index) => (
           <CardView
@@ -677,9 +681,9 @@ export default function App() {
 
   return (
     <main className="app-shell">
-      <header className="topbar">
+      <header className={`topbar ${round ? 'compact-topbar' : ''}`}>
         <div>
-          <span className="eyebrow">单机试玩 MVP</span>
+          {!round && <span className="eyebrow">单机试玩 MVP</span>}
           <h1>水鱼牌桌</h1>
         </div>
         <div className="round-controls">
@@ -702,20 +706,20 @@ export default function App() {
         </section>
       ) : (
         <>
-          <section className="status-strip">
-            <div><span>当前阶段</span><strong>{PHASE_LABEL[round.phase]}</strong></div>
-            <div><span>当前处理</span><strong>{round.currentTargetId ? playerName(round.currentTargetId) : '全桌'}</strong></div>
-            <div><span>剩余牌</span><strong>{round.deck.length - round.deckIndex}</strong></div>
-          </section>
-
-          <section className="identity-switcher">
-            <span>当前操作身份</span>
-            <div>
-              {round.playerOrder.map((id) => (
-                <button key={id} className={`${viewerId === id ? 'selected' : ''} ${isActionable(round, id) ? 'needs-action' : ''}`} onClick={() => setViewerId(id)}>
-                  {playerName(id)}
-                </button>
-              ))}
+          <section className="table-toolbar">
+            <div className="table-phase">
+              <strong>{PHASE_LABEL[round.phase]}</strong>
+              {round.currentTargetId && <span>· {playerName(round.currentTargetId)}</span>}
+            </div>
+            <div className="identity-switcher">
+              <span>换位</span>
+              <div>
+                {round.playerOrder.map((id) => (
+                  <button key={id} className={`${viewerId === id ? 'selected' : ''} ${isActionable(round, id) ? 'needs-action' : ''}`} onClick={() => setViewerId(id)}>
+                    {playerName(id)}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 
@@ -729,7 +733,6 @@ export default function App() {
           <section className={`game-table player-count-${round.playerOrder.length - 1}`}>
             <div className="table-logo">
               <span>水鱼</span>
-              <small>{PHASE_LABEL[round.phase]}</small>
             </div>
             {round.playerOrder.map((id) => (
               <PlayerSeat key={id} state={round} viewerId={viewerId} player={round.players[id]} />

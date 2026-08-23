@@ -40,8 +40,6 @@ button:disabled {
 }
 
 .topbar,
-.status-strip,
-.identity-switcher,
 .own-hand-panel,
 .results-panel {
   border: 1px solid rgba(255, 255, 255, 0.09);
@@ -56,6 +54,23 @@ button:disabled {
   gap: 18px;
   padding: 16px 18px;
   border-radius: 20px;
+}
+
+.topbar.compact-topbar {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  padding: 6px 2px 2px;
+}
+
+.compact-topbar h1 {
+  font-size: 22px;
+  opacity: 0.82;
+}
+
+.compact-topbar .round-controls button,
+.compact-topbar select {
+  min-height: 36px;
 }
 
 h1,
@@ -140,43 +155,39 @@ select,
   transform: rotate(-7deg);
 }
 
-.status-strip {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  margin-top: 12px;
-  border-radius: 16px;
-  overflow: hidden;
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 5px 2px;
+  overflow-x: auto;
 }
 
-.status-strip > div {
-  display: grid;
+.table-phase {
+  display: flex;
+  align-items: baseline;
   gap: 3px;
-  padding: 10px 14px;
-  text-align: center;
+  flex: 0 0 auto;
 }
 
-.status-strip > div + div {
-  border-left: 1px solid rgba(255, 255, 255, 0.07);
+.table-phase strong {
+  color: #f0cb7b;
+  font-size: 13px;
 }
 
-.status-strip span,
+.table-phase span,
 .identity-switcher > span {
-  color: #8fa59a;
-  font-size: 11px;
-}
-
-.status-strip strong {
-  font-size: 14px;
+  color: #80968c;
+  font-size: 10px;
 }
 
 .identity-switcher {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 16px;
-  overflow-x: auto;
+  gap: 7px;
+  min-width: 0;
 }
 
 .identity-switcher > span {
@@ -192,13 +203,14 @@ select,
 .identity-switcher button,
 .target-tabs button {
   position: relative;
-  min-height: 36px;
+  min-height: 32px;
   flex: 0 0 auto;
   cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
-  padding: 0 13px;
+  background: rgba(255, 255, 255, 0.025);
+  padding: 0 11px;
+  font-size: 11px;
 }
 
 .identity-switcher button.selected,
@@ -239,7 +251,7 @@ select,
   position: relative;
   height: min(68vh, 650px);
   min-height: 520px;
-  margin-top: 14px;
+  margin-top: 6px;
   overflow: hidden;
   border: 10px solid #392c20;
   border-radius: 42% / 15%;
@@ -258,7 +270,7 @@ select,
   display: grid;
   transform: translate(-50%, -50%);
   text-align: center;
-  color: rgba(238, 222, 175, 0.25);
+  color: rgba(238, 222, 175, 0.14);
 }
 
 .table-logo span {
@@ -267,27 +279,22 @@ select,
   letter-spacing: 0.18em;
 }
 
-.table-logo small {
-  font-weight: 800;
-  letter-spacing: 0.2em;
-}
-
 .player-seat {
   position: absolute;
   z-index: 2;
   width: min(34vw, 250px);
   min-width: 138px;
-  padding: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 16px;
-  background: rgba(4, 28, 22, 0.78);
-  backdrop-filter: blur(6px);
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .player-seat.active-seat {
-  border-color: rgba(232, 191, 107, 0.8);
-  box-shadow: 0 0 0 3px rgba(232, 191, 107, 0.12), 0 10px 30px rgba(0, 0, 0, 0.22);
+  border-color: rgba(232, 191, 107, 0.34);
+  background: rgba(4, 28, 22, 0.24);
+  box-shadow: 0 0 22px rgba(232, 191, 107, 0.08);
 }
 
 .seat-dealer {
@@ -325,6 +332,15 @@ select,
   gap: 7px;
 }
 
+.seat-heading {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  border-radius: 999px;
+  background: rgba(3, 25, 20, 0.76);
+  padding: 3px 7px 3px 9px;
+}
+
 .seat-heading strong {
   font-size: 13px;
 }
@@ -332,10 +348,10 @@ select,
 .role-badge {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
   margin-left: 6px;
-  border-radius: 7px;
+  border-radius: 50%;
   background: rgba(227, 182, 92, 0.16);
   color: #f5c96c;
   font-size: 11px;
@@ -349,9 +365,11 @@ select,
 }
 
 .seat-status {
-  margin-top: 2px;
-  color: #9cb1a7;
-  font-size: 10px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 3px auto 0;
+  color: rgba(217, 232, 225, 0.64);
+  font-size: 9px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -431,7 +449,8 @@ select,
 }
 
 .seat-cards {
-  margin-top: 7px;
+  justify-content: center;
+  margin-top: 5px;
 }
 
 .playing-card,
@@ -643,13 +662,13 @@ select,
   gap: 12px;
   overflow-y: auto;
   transform: translateX(-50%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-bottom: 0;
   border-radius: 22px 22px 0 0;
   background:
-    linear-gradient(180deg, rgba(11, 48, 39, 0.98), rgba(5, 24, 20, 0.99));
+    linear-gradient(180deg, rgba(9, 43, 35, 0.95), rgba(4, 21, 17, 0.985));
   padding: 10px 12px max(10px, env(safe-area-inset-bottom));
-  box-shadow: 0 -18px 45px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.34);
   backdrop-filter: blur(16px);
 }
 
@@ -662,7 +681,7 @@ select,
   display: grid;
   align-content: center;
   justify-items: center;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
   padding-right: 10px;
 }
 
@@ -719,8 +738,8 @@ select,
 }
 
 .action-title {
-  margin-bottom: 10px;
-  font-size: 15px;
+  margin-bottom: 8px;
+  font-size: 14px;
   font-weight: 900;
 }
 
@@ -728,8 +747,8 @@ select,
 .unit-note,
 .showdown-card p {
   margin-bottom: 0;
-  color: #9db0a7;
-  font-size: 12px;
+  color: #839a90;
+  font-size: 11px;
   line-height: 1.6;
 }
 
@@ -744,10 +763,10 @@ select,
 .danger-action,
 .attack-picker > button,
 .counter-panel > button {
-  min-height: 46px;
+  min-height: 48px;
   cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 13px;
+  border-radius: 14px;
   background: #245544;
   font-weight: 900;
 }
@@ -956,6 +975,32 @@ select,
     padding-inline: 10px;
   }
 
+  .player-dock.pairing-dock {
+    max-height: 46dvh;
+  }
+
+  .pairing-dock .selectable-fan {
+    height: 96px;
+    margin-block: 3px;
+  }
+
+  .pairing-dock .fan-select-card .playing-card {
+    width: 62px;
+  }
+
+  .pairing-dock .pairing-zone-cards {
+    min-height: 72px;
+  }
+
+  .pairing-dock .pairing-zone-cards .playing-card,
+  .pairing-dock .pairing-card-slot {
+    width: min(11.5vw, 46px);
+  }
+
+  .pairing-dock .confirm-button {
+    margin-top: 6px;
+  }
+
   .player-dock-hand {
     padding-right: 8px;
   }
@@ -972,6 +1017,11 @@ select,
   .topbar {
     align-items: stretch;
     padding: 13px;
+  }
+
+  .topbar.compact-topbar {
+    align-items: center;
+    padding: 3px 0 0;
   }
 
   .round-controls {
@@ -992,7 +1042,7 @@ select,
   .player-seat {
     width: 43vw;
     min-width: 0;
-    padding: 7px;
+    padding: 4px;
   }
 
   .seat-dealer {
@@ -1001,13 +1051,13 @@ select,
 
   .seat-p1 { top: 4%; left: 2%; }
   .seat-p2 { top: 4%; right: 2%; }
-  .seat-p3 { bottom: 3%; left: 2%; }
-  .seat-p4 { bottom: 3%; right: 2%; }
+  .seat-p3 { bottom: 23%; left: 2%; }
+  .seat-p4 { bottom: 23%; right: 2%; }
 
   .player-count-2 .seat-p1 { top: 5%; left: 3%; }
   .player-count-2 .seat-p2 { top: 5%; right: 3%; }
 
-  .player-count-3 .seat-p3 { bottom: 3%; }
+  .player-count-3 .seat-p3 { bottom: 20%; }
 
   .playing-card.compact {
     width: min(8.8vw, 38px);
@@ -1044,8 +1094,30 @@ select,
     padding-bottom: 330px;
   }
 
-  .topbar {
+  .topbar:not(.compact-topbar) {
     display: grid;
+  }
+
+  .compact-topbar {
+    display: flex;
+  }
+
+  .compact-topbar h1 {
+    font-size: 18px;
+  }
+
+  .compact-topbar .round-controls {
+    display: flex;
+  }
+
+  .compact-topbar .round-controls label {
+    display: none;
+  }
+
+  .compact-topbar .round-controls button {
+    min-height: 32px;
+    padding-inline: 10px;
+    font-size: 11px;
   }
 
   .player-dock {
@@ -1089,13 +1161,23 @@ select,
     grid-template-columns: 86px minmax(0, 1fr);
   }
 
-  .status-strip strong {
-    font-size: 12px;
+  .table-toolbar {
+    align-items: center;
+    gap: 8px;
   }
 
   .identity-switcher {
-    align-items: flex-start;
-    flex-direction: column;
+    overflow-x: auto;
+  }
+
+  .identity-switcher > span {
+    display: none;
+  }
+
+  .identity-switcher button {
+    min-height: 30px;
+    padding-inline: 9px;
+    font-size: 10px;
   }
 
   .locked-pairs {
@@ -1110,7 +1192,7 @@ select,
   }
 
   .pairing-zone {
-    padding: 7px;
+    padding: 5px;
   }
 
   .pairing-zone-cards,
