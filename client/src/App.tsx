@@ -15,6 +15,7 @@ import {
   type RoundState,
 } from '../../shared/game/state-machine';
 import type { Card, HandEvaluation, PairEvaluation, Rank, Suit } from '../../shared/game/types';
+import type { Grouping } from '../../shared/game/types';
 
 const SUITS: readonly Suit[] = ['spades', 'hearts', 'clubs', 'diamonds'];
 const RANKS: readonly Rank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -289,6 +290,7 @@ export default function App() {
   const [viewerId, setViewerId] = useState('dealer');
   const [dealTargetId, setDealTargetId] = useState('dealer');
   const [pairingChoice, setPairingChoice] = useState<Record<string, number>>({});
+  const [pairSelection, setPairSelection] = useState<Record<string, number[]>>({});
   const [attackReveal, setAttackReveal] = useState<Record<string, number>>({});
   const [counterPair, setCounterPair] = useState<'big' | 'small'>('big');
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
@@ -298,10 +300,20 @@ export default function App() {
 
   const startRound = () => {
     const ids = Array.from({ length: playerCount }, (_, index) => `p${index + 1}`);
-    setRound(createRound({ dealerId: 'dealer', playerIds: ids, deck: createDeck(), closedMultiplier: 2 }));
+    let nextRound = createRound({ dealerId: 'dealer', playerIds: ids, deck: createDeck(), closedMultiplier: 2 });
+    for (const id of nextRound.playerOrder) {
+      nextRound = dispatchRound(nextRound, {
+        type: 'DEAL',
+        actorId: 'dealer',
+        targetId: id,
+        count: 4,
+      });
+    }
+    setRound(nextRound);
     setViewerId('dealer');
     setDealTargetId('dealer');
     setPairingChoice({});
+    setPairSelection({});
     setAttackReveal({});
     setCounterPair('big');
     setCounterReveal(undefined);
@@ -334,62 +346,34 @@ export default function App() {
   const renderActionPanel = () => {
     if (!round || !viewer) return null;
 
-    if (round.phase === 'DEALING') {
-      if (viewerId !== round.dealerId) return <p className="action-hint">请切换到庄家身份进行发牌。</p>;
-      const target = round.players[dealTargetId] ?? round.players.dealer;
-      const remaining = 4 - target.cards.length;
-      return (
-        <>
-          <div className="action-title">庄家发牌</div>
-          <div className="target-tabs">
-            {round.playerOrder.map((id) => (
-              <button key={id} className={dealTargetId === id ? 'selected' : ''} onClick={() => setDealTargetId(id)}>
-                {playerName(id)} · {round.players[id].cards.length}/4
-              </button>
-            ))}
-          </div>
-          <div className="primary-actions">
-            {[1, 2, 3, 4].filter((count) => count <= remaining).map((count) => (
-              <button key={count} onClick={() => dispatch({ type: 'DEAL', actorId: 'dealer', targetId: target.id, count })}>
-                发 {count} 张
-              </button>
-            ))}
-          </div>
-          {remaining === 0 && <p className="action-hint">{playerName(target.id)} 已拿满 4 张，请选择其他玩家。</p>}
-        </>
-      );
-    }
+    if (round.phase === 'DEALING') return <p className="action-hint">系统正在自动发牌。</p>;
 
     if (round.phase === 'PAIRING') {
       if (viewer.hand) return <p className="action-hint">你已确认组牌。切换到尚未组牌的玩家继续。</p>;
       if (viewer.cards.length !== 4) return <p className="action-hint">当前玩家还没有 4 张牌。</p>;
-      const selected = pairingChoice[viewer.id];
+      const selectedCards = pairSelection[viewer.id] ?? [];
+      const grouping: Grouping | undefined = selectedCards.length === 4
+        ? [[selectedCards[0], selectedCards[1]], [selectedCards[2], selectedCards[3]]] as Grouping
+        : undefined;
+      const preview = grouping
+        ? arrangeHand(viewer.cards as [Card, Card, Card, Card], grouping)
+        : undefined;
       return (
         <>
-          <div className="action-title">{playerName(viewer.id)} · 选择一种组牌</div>
-          <div className="pairing-options">
-            {pairingPreviews.map((preview, index) => (
-              <button
-                key={index}
-                className={`pairing-option ${selected === index ? 'selected' : ''}`}
-                disabled={!preview.hand}
-                onClick={() => setPairingChoice((value) => ({ ...value, [viewer.id]: index }))}
-              >
-                <strong>组合 {index + 1}</strong>
-                {preview.hand ? (
-                  <>
-                    <PairSummary title="大扑" pair={preview.hand.bigPair} />
-                    <PairSummary title="小扑" pair={preview.hand.smallPair} />
-                    {preview.hand.isWaterFish && <span className="water-fish-badge">水鱼</span>}
-                  </>
-                ) : <span className="unresolved-text">该组合需要补充花色规则</span>}
+          <div className="action-title">{playerName(viewer.id)} · 真人分扑组牌</div>
+          <div className="selectable-cards hand-fan">
+            {viewer.cards.map((card, index) => (
+              <button key={`${card.suit}-${card.rank}`} className={selectedCards.includes(index) ? 'selected-card' : ''}
+                onClick={() => setPairSelection((value) => ({ ...value, [viewer.id]: selectedCards.includes(index) ? selectedCards.filter((item) => item !== index) : [...selectedCards, index] }))}>
+                <CardView card={card} compact />
               </button>
             ))}
           </div>
+          {preview && <div className="locked-pairs"><PairSummary title="左扑" pair={preview.pairs[0]} /><PairSummary title="右扑" pair={preview.pairs[1]} /></div>}
           <button
             className="confirm-button"
-            disabled={selected === undefined || !pairingPreviews[selected]?.hand}
-            onClick={() => dispatch({ type: 'LOCK_HAND', actorId: viewer.id, grouping: GROUPINGS[selected] })}
+            disabled={!grouping}
+            onClick={() => dispatch({ type: 'LOCK_HAND', actorId: viewer.id, grouping: grouping! })}
           >
             确认组牌并锁定
           </button>
