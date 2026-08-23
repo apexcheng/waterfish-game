@@ -297,6 +297,11 @@ select,
   box-shadow: 0 0 22px rgba(232, 191, 107, 0.08);
 }
 
+.player-seat.target-seat:not(.active-seat) {
+  border-color: rgba(238, 205, 126, 0.2);
+  background: rgba(4, 28, 22, 0.12);
+}
+
 .seat-dealer {
   top: 43%;
   left: 50%;
@@ -376,6 +381,8 @@ select,
 }
 
 .seat-cards,
+.seat-pairs,
+.seat-pair,
 .mini-cards,
 .selectable-cards {
   display: flex;
@@ -448,9 +455,72 @@ select,
   font-weight: 900;
 }
 
-.seat-cards {
+.seat-cards,
+.seat-pairs {
   justify-content: center;
   margin-top: 5px;
+}
+
+.seat-table-state {
+  position: relative;
+}
+
+.seat-pairs {
+  gap: 10px;
+}
+
+.seat-pair {
+  gap: 2px;
+}
+
+.seat-badges {
+  position: absolute;
+  z-index: 4;
+  top: -4px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+}
+
+.seat-state-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(5, 29, 23, 0.92);
+  padding: 0 6px;
+  color: #d8e5df;
+  font-size: 9px;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+}
+
+.seat-state-badge.declaration-open {
+  border-color: rgba(119, 211, 157, 0.42);
+  color: #9fe0bb;
+}
+
+.seat-state-badge.declaration-closed {
+  border-color: rgba(143, 174, 209, 0.35);
+  color: #b8cee6;
+}
+
+.seat-state-badge.declaration-attack,
+.seat-state-badge.killed,
+.seat-state-badge.countered {
+  border-color: rgba(239, 147, 117, 0.42);
+  color: #f2b09d;
+}
+
+.seat-state-badge.water {
+  border-color: rgba(230, 184, 93, 0.48);
+  color: #f2ce82;
 }
 
 .playing-card,
@@ -514,14 +584,18 @@ select,
 
 .card-marker {
   position: absolute;
-  top: -7px;
-  right: -7px;
-  padding: 2px 4px;
-  border-radius: 5px;
+  z-index: 5;
+  top: -8px;
+  right: -8px;
+  padding: 2px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
   background: #e6b657;
   color: #1b251f;
   font-size: 7px;
   font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.24);
 }
 
 .own-hand-panel,

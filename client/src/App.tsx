@@ -273,11 +273,22 @@ function PlayerSeat({ state, viewerId, player }: {
   const actionable = isActionable(state, player.id);
   const simultaneousPhase = state.phase === 'PAIRING' || state.phase === 'DECLARING';
   const active = actionable && (!simultaneousPhase || player.id === viewerId);
+  const isTarget = state.currentTargetId === player.id;
   const status = statusLabel(state, player);
-  const showStatus = active || Boolean(player.hand?.isWaterFish || player.declaration || player.stage);
+  const showStatus = active;
+  const declarationBadge = player.declaration === 'open'
+    ? '开'
+    : player.declaration === 'closed'
+      ? '密'
+      : player.declaration === 'attack'
+        ? '强攻'
+        : undefined;
+  const pairs = player.hand
+    ? (['left', 'right'] as const).map((side) => cardIndexesForSide(player, side))
+    : undefined;
 
   return (
-    <section className={`player-seat seat-${player.id} ${active ? 'active-seat' : ''} ${isDealer ? 'dealer-seat' : ''}`}>
+    <section className={`player-seat seat-${player.id} ${active ? 'active-seat' : ''} ${isTarget ? 'target-seat' : ''} ${isDealer ? 'dealer-seat' : ''}`}>
       <div className="seat-heading">
         <div>
           <strong>{playerName(player.id)}</strong>
@@ -286,19 +297,44 @@ function PlayerSeat({ state, viewerId, player }: {
         {active && <span className="turn-dot">待操作</span>}
       </div>
       {showStatus && <div className="seat-status">{status}</div>}
-      <div className="seat-cards">
-        {player.cards.map((card, index) => (
-          <CardView
-            key={`${card.suit}-${card.rank}`}
-            card={card}
-            hidden={!shouldRevealCard(state, viewerId, player, index)}
-            compact
-            marker={player.counterRevealCardIndex === index ? '反攻' : player.revealCardIndex === index ? '强攻' : undefined}
-          />
-        ))}
-        {Array.from({ length: 4 - player.cards.length }, (_, index) => (
-          <div className="card-placeholder" key={`empty-${index}`} />
-        ))}
+      <div className="seat-table-state">
+        <div className="seat-badges">
+          {player.hand?.isWaterFish && <span className="seat-state-badge water">水鱼</span>}
+          {declarationBadge && <span className={`seat-state-badge declaration-${player.declaration}`}>{declarationBadge}</span>}
+          {player.dealerAction === 'kill' && <span className="seat-state-badge killed">杀</span>}
+          {player.counterRevealCardIndex !== undefined && <span className="seat-state-badge countered">反攻</span>}
+        </div>
+        {pairs ? (
+          <div className="seat-pairs">
+            {pairs.map((indexes, pairIndex) => (
+              <div className="seat-pair" key={pairIndex === 0 ? 'left' : 'right'}>
+                {indexes.map((index) => (
+                  <CardView
+                    key={`${player.cards[index].suit}-${player.cards[index].rank}`}
+                    card={player.cards[index]}
+                    hidden={!shouldRevealCard(state, viewerId, player, index)}
+                    compact
+                    marker={player.counterRevealCardIndex === index ? '反攻' : player.revealCardIndex === index ? '强攻' : undefined}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="seat-cards">
+            {player.cards.map((card, index) => (
+              <CardView
+                key={`${card.suit}-${card.rank}`}
+                card={card}
+                hidden={!shouldRevealCard(state, viewerId, player, index)}
+                compact
+              />
+            ))}
+            {Array.from({ length: 4 - player.cards.length }, (_, index) => (
+              <div className="card-placeholder" key={`empty-${index}`} />
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );
