@@ -270,11 +270,13 @@ function LockedGrouping({
   );
 }
 
-function PlayerSeat({ state, viewerId, player, actionFlash }: {
+function PlayerSeat({ state, viewerId, player, actionFlash, interactionSeat, dimmed }: {
   state: RoundState;
   viewerId: string;
   player: PlayerRoundState;
   actionFlash: TableActionFlash | null;
+  interactionSeat: boolean;
+  dimmed: boolean;
 }) {
   const isDealer = player.id === state.dealerId;
   const actionable = isActionable(state, player.id);
@@ -295,7 +297,7 @@ function PlayerSeat({ state, viewerId, player, actionFlash }: {
     : undefined;
 
   return (
-    <section className={`player-seat seat-${player.id} ${active ? 'active-seat' : ''} ${isTarget ? 'target-seat' : ''} ${isDealer ? 'dealer-seat' : ''}`}>
+    <section className={`player-seat seat-${player.id} ${active ? 'active-seat' : ''} ${isTarget ? 'target-seat' : ''} ${interactionSeat ? 'interaction-seat' : ''} ${dimmed ? 'interaction-muted' : ''} ${isDealer ? 'dealer-seat' : ''}`}>
       {actionFlash?.playerId === player.id && (
         <div className="table-action-flash" key={actionFlash.sequence}>{actionFlash.label}</div>
       )}
@@ -822,15 +824,29 @@ export default function App() {
             <div className="table-logo">
               <span>水鱼</span>
             </div>
-            {round.playerOrder.map((id) => (
-              <PlayerSeat
-                key={id}
-                state={round}
-                viewerId={viewerId}
-                player={round.players[id]}
-                actionFlash={actionFlash}
-              />
-            ))}
+            {round.playerOrder.map((id) => {
+              const interactionFocused = (
+                round.phase === 'DEALER_ACTION' || round.phase === 'PLAYER_RESPONSE'
+              ) && Boolean(round.currentTargetId);
+              const interactionSeat = interactionFocused && (
+                id === round.dealerId || id === round.currentTargetId
+              );
+              const dimmed = interactionFocused
+                && !interactionSeat
+                && actionFlash?.playerId !== id;
+
+              return (
+                <PlayerSeat
+                  key={id}
+                  state={round}
+                  viewerId={viewerId}
+                  player={round.players[id]}
+                  actionFlash={actionFlash}
+                  interactionSeat={interactionSeat}
+                  dimmed={dimmed}
+                />
+              );
+            })}
           </section>
 
           {(round.phase === 'SETTLEMENT' || round.phase === 'ROUND_END') && (
