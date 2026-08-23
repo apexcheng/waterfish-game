@@ -1,7 +1,6 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 
 import {
-  GROUPINGS,
   UnresolvedRuleError,
   arrangeHand,
   comparePair,
@@ -14,8 +13,7 @@ import {
   type RoundResult,
   type RoundState,
 } from '../../shared/game/state-machine';
-import type { Card, HandEvaluation, PairEvaluation, Rank, Suit } from '../../shared/game/types';
-import type { Grouping } from '../../shared/game/types';
+import type { Card, Grouping, PairEvaluation, Rank, Suit } from '../../shared/game/types';
 
 const SUITS: readonly Suit[] = ['spades', 'hearts', 'clubs', 'diamonds'];
 const RANKS: readonly Rank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -34,11 +32,6 @@ const PHASE_LABEL: Record<RoundState['phase'], string> = {
   SHOWDOWN: '最终比牌',
   SETTLEMENT: '结算',
   ROUND_END: '本局结束',
-};
-
-type PairingPreview = {
-  hand?: HandEvaluation;
-  error?: string;
 };
 
 function createDeck(): Card[] {
@@ -155,9 +148,9 @@ function CardView({ card, hidden = false, compact = false, marker }: {
   );
 }
 
-function FanHand({ cards }: { cards: Card[] }) {
+function FanHand({ cards, compact = false }: { cards: Card[]; compact?: boolean }) {
   return (
-    <div className="fan-hand" aria-label="四张手牌">
+    <div className={`fan-hand ${compact ? 'compact-fan' : ''}`} aria-label="四张手牌">
       {cards.map((card, index) => (
         <div
           className="fan-card"
@@ -304,15 +297,12 @@ export default function App() {
   const [playerCount, setPlayerCount] = useState(2);
   const [round, setRound] = useState<RoundState | null>(null);
   const [viewerId, setViewerId] = useState('dealer');
-  const [dealTargetId, setDealTargetId] = useState('dealer');
-  const [pairingChoice, setPairingChoice] = useState<Record<string, number>>({});
   const [pairSelection, setPairSelection] = useState<Record<string, number[]>>({});
   const [attackReveal, setAttackReveal] = useState<Record<string, number>>({});
   const [counterPair, setCounterPair] = useState<'big' | 'small'>('big');
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
+  const [showdownRevealCount, setShowdownRevealCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const playerIds = useMemo(() => Array.from({ length: playerCount }, (_, index) => `p${index + 1}`), [playerCount]);
 
   const startRound = () => {
     const ids = Array.from({ length: playerCount }, (_, index) => `p${index + 1}`);
@@ -327,19 +317,23 @@ export default function App() {
     }
     setRound(nextRound);
     setViewerId('dealer');
-    setDealTargetId('dealer');
-    setPairingChoice({});
     setPairSelection({});
     setAttackReveal({});
     setCounterPair('big');
     setCounterReveal(undefined);
+    setShowdownRevealCount(0);
     setErrorMessage(null);
   };
 
   const dispatch = (action: RoundAction) => {
     if (!round) return;
     try {
-      setRound(dispatchRound(round, action));
+      const nextRound = dispatchRound(round, action);
+      setRound(nextRound);
+      if (action.type === 'SHOWDOWN') {
+        const showdownCount = nextRound.results.filter(resultNeedsShowdown).length;
+        setShowdownRevealCount(Math.min(1, showdownCount));
+      }
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : '操作失败。');
@@ -347,17 +341,6 @@ export default function App() {
   };
 
   const viewer = round?.players[viewerId];
-
-  const pairingPreviews: PairingPreview[] = useMemo(() => {
-    if (!round || round.phase !== 'PAIRING' || !viewer || viewer.cards.length !== 4 || viewer.hand) return [];
-    return GROUPINGS.map((grouping) => {
-      try {
-        return { hand: arrangeHand(viewer.cards as [Card, Card, Card, Card], grouping) };
-      } catch (error) {
-        return { error: error instanceof Error ? error.message : '无法识别该组合。' };
-      }
-    });
-  }, [round, viewer]);
 
   const renderActionPanel = () => {
     if (!round || !viewer) return null;
@@ -540,6 +523,19 @@ export default function App() {
     }
 
     if (round.phase === 'SETTLEMENT') {
+      const showdownResults = round.results.filter(resultNeedsShowdown);
+      if (viewerId === round.dealerId && showdownRevealCount < showdownResults.length) {
+        const nextResult = showdownResults[showdownRevealCount];
+        return (
+          <>
+            <div className="action-title">Showdown · 逐家翻牌</div>
+            <p className="action-hint">庄家牌已经公开。按顺序翻开待比牌闲家，查看两扑结果后再进入最终结算。</p>
+            <button className="confirm-button" onClick={() => setShowdownRevealCount((value) => value + 1)}>
+              翻开 {playerName(nextResult.playerId)}
+            </button>
+          </>
+        );
+      }
       return viewerId === round.dealerId ? (
         <button className="confirm-button" onClick={() => dispatch({ type: 'COMPLETE_ROUND', actorId: 'dealer' })}>确认结算 · 结束本局</button>
       ) : <p className="action-hint">结算已生成，可切换庄家确认结束本局。</p>;
@@ -609,56 +605,70 @@ export default function App() {
             ))}
           </section>
 
-          {viewer?.hand && (
-            <section className="own-hand-panel">
-              <div className="panel-heading">
-                <div>
-                  <span className="eyebrow">当前身份手牌</span>
-                  <h2>{playerName(viewer.id)} 的锁定组合</h2>
-                </div>
-                {viewer.hand.isWaterFish && <span className="water-fish-badge large">水鱼</span>}
-              </div>
-              <FanHand cards={viewer.cards} />
-              <div className="locked-pairs">
-                <PairSummary title="大扑" pair={viewer.hand.bigPair} />
-                <PairSummary title="小扑" pair={viewer.hand.smallPair} />
-              </div>
-            </section>
-          )}
-
           {(round.phase === 'SETTLEMENT' || round.phase === 'ROUND_END') && (
             <section className="results-panel">
               <div className="panel-heading">
                 <div>
                   <span className="eyebrow">Showdown / Settlement</span>
-                  <h2>本局结算</h2>
+                  <h2>{round.results.some(resultNeedsShowdown) && showdownRevealCount < round.results.filter(resultNeedsShowdown).length ? '最终翻牌' : '本局结算'}</h2>
                 </div>
               </div>
 
-              <div className="showdown-list">
-                {round.results.map((result) => <ShowdownDetail key={result.playerId} state={round} result={result} />)}
-              </div>
+              {round.players[round.dealerId].hand && round.results.some(resultNeedsShowdown) && (
+                <div className="showdown-dealer">
+                  <span className="eyebrow">庄家已开牌</span>
+                  <FanHand cards={round.players[round.dealerId].cards} compact />
+                  <div className="locked-pairs">
+                    <PairSummary title="大扑" pair={round.players[round.dealerId].hand!.bigPair} />
+                    <PairSummary title="小扑" pair={round.players[round.dealerId].hand!.smallPair} />
+                  </div>
+                </div>
+              )}
 
-              <div className="settlement-list">
-                {round.results.map((result) => {
-                  const score = result.loserId === null ? 0 : result.loserId === result.playerId ? -result.multiplier : result.multiplier;
-                  return (
-                    <div className="settlement-row" key={`settlement-${result.playerId}`}>
-                      <div>
-                        <strong>{playerName(result.playerId)}</strong>
-                        <span>{result.reason}</span>
-                      </div>
-                      <strong className={score > 0 ? 'positive' : score < 0 ? 'negative' : ''}>{score > 0 ? '+' : ''}{score}</strong>
-                    </div>
-                  );
-                })}
-              </div>
-              <p className="unit-note">以上数值均为“惩罚单位”，不绑定真实饮酒量。</p>
+              {round.results.some(resultNeedsShowdown) && (
+                <div className="showdown-list">
+                  {round.results.filter(resultNeedsShowdown).slice(0, showdownRevealCount).map((result) => (
+                    <ShowdownDetail key={result.playerId} state={round} result={result} />
+                  ))}
+                </div>
+              )}
+
+              {(round.phase === 'ROUND_END' || showdownRevealCount >= round.results.filter(resultNeedsShowdown).length) && (
+                <>
+                  <div className="settlement-list">
+                    {round.results.map((result) => {
+                      const score = result.loserId === null ? 0 : result.loserId === result.playerId ? -result.multiplier : result.multiplier;
+                      return (
+                        <div className="settlement-row" key={`settlement-${result.playerId}`}>
+                          <div>
+                            <strong>{playerName(result.playerId)}</strong>
+                            <span>{result.reason}</span>
+                          </div>
+                          <strong className={score > 0 ? 'positive' : score < 0 ? 'negative' : ''}>{score > 0 ? '+' : ''}{score}</strong>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="unit-note">以上数值均为“惩罚单位”，不绑定真实饮酒量。</p>
+                </>
+              )}
             </section>
           )}
 
-          <section className="action-panel">
-            {renderActionPanel()}
+          <section className="player-dock">
+            {viewer && round.phase !== 'PAIRING' && (
+              <div className="player-dock-hand">
+                <div className="dock-player-label">
+                  <strong>{playerName(viewer.id)}</strong>
+                  <span>{statusLabel(round, viewer)}</span>
+                </div>
+                <FanHand cards={viewer.cards} compact />
+                {viewer.hand?.isWaterFish && <span className="water-fish-badge">水鱼</span>}
+              </div>
+            )}
+            <div className="action-panel">
+              {renderActionPanel()}
+            </div>
           </section>
         </>
       )}
