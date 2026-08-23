@@ -414,6 +414,10 @@ select,
 .fan-select-card:nth-child(3) { transform: rotate(5deg); }
 .fan-select-card:nth-child(4) { transform: rotate(15deg); }
 
+.fan-select-card + .fan-select-card {
+  margin-left: -10px;
+}
+
 .fan-select-card span {
   position: absolute;
   top: -8px;
@@ -519,6 +523,74 @@ select,
   margin-top: 12px;
 }
 
+.pairing-zones {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.pairing-zone {
+  min-width: 0;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  padding: 9px;
+}
+
+.pairing-zone.filled {
+  border-style: solid;
+  border-color: rgba(227, 182, 92, 0.34);
+  background: rgba(227, 182, 92, 0.055);
+}
+
+.pairing-zone-title {
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #f7e2b2;
+  font-size: 12px;
+}
+
+.pairing-zone-title span {
+  border-radius: 999px;
+  background: rgba(227, 182, 92, 0.18);
+  padding: 2px 7px;
+  color: #f4ca72;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.pairing-zone-cards {
+  min-height: 88px;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.pairing-zone-cards button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.pairing-zone-cards .playing-card {
+  width: 58px;
+}
+
+.pairing-card-slot {
+  width: 58px;
+  aspect-ratio: 0.69;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.018);
+}
+
 .pair-summary {
   min-width: 0;
   padding: 8px;
@@ -581,6 +653,10 @@ select,
   backdrop-filter: blur(16px);
 }
 
+.player-dock.pairing-dock {
+  grid-template-columns: 1fr;
+}
+
 .player-dock-hand {
   min-width: 0;
   display: grid;
@@ -588,6 +664,30 @@ select,
   justify-items: center;
   border-right: 1px solid rgba(255, 255, 255, 0.08);
   padding-right: 10px;
+}
+
+.player-dock-hand .locked-pairs {
+  width: 100%;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.player-dock-hand .pair-summary {
+  padding: 5px;
+}
+
+.player-dock-hand .pair-summary-title {
+  margin-bottom: 4px;
+  font-size: 9px;
+}
+
+.player-dock-hand .mini-cards {
+  gap: 2px;
+  justify-content: center;
+}
+
+.player-dock-hand .playing-card.compact {
+  width: 30px;
 }
 
 .dock-player-label {
@@ -752,16 +852,41 @@ select,
   font-size: 11px;
 }
 
-.showdown-grid {
+.showdown-grid,
+.showdown-side-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
   margin-top: 10px;
 }
 
-.showdown-grid > div {
+.showdown-grid > div,
+.showdown-side-column {
   display: grid;
   gap: 7px;
+}
+
+.system-comparison {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.system-comparison > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  padding: 8px 10px;
+  color: #a7bbb1;
+  font-size: 11px;
+}
+
+.system-comparison strong {
+  flex: 0 0 auto;
+  color: #f1d18e;
 }
 
 .compare-row {
@@ -911,6 +1036,7 @@ select,
   .showdown-grid {
     grid-template-columns: 1fr;
   }
+
 }
 
 @media (max-width: 520px) {
@@ -943,6 +1069,11 @@ select,
     justify-content: start;
   }
 
+  .player-dock-hand > .locked-pairs {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .player-dock-hand .water-fish-badge {
     position: absolute;
     right: 10px;
@@ -969,5 +1100,27 @@ select,
 
   .locked-pairs {
     grid-template-columns: 1fr;
+  }
+
+  .player-dock-hand > .locked-pairs,
+  .showdown-dealer .locked-pairs,
+  .showdown-side-grid,
+  .pairing-zones {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pairing-zone {
+    padding: 7px;
+  }
+
+  .pairing-zone-cards,
+  .pairing-zone-cards .playing-card,
+  .pairing-card-slot {
+    min-width: 0;
+  }
+
+  .pairing-zone-cards .playing-card,
+  .pairing-card-slot {
+    width: min(13vw, 52px);
   }
 }

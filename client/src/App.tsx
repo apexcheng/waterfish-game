@@ -2,8 +2,8 @@ import { useState, type CSSProperties } from 'react';
 
 import {
   UnresolvedRuleError,
-  arrangeHand,
   comparePair,
+  evaluatePair,
 } from '../../shared/game/rules';
 import {
   createRound,
@@ -60,9 +60,32 @@ function sameCard(first: Card, second: Card): boolean {
   return first.rank === second.rank && first.suit === second.suit;
 }
 
-function cardIndexesForPair(player: PlayerRoundState, pair: 'big' | 'small'): number[] {
-  if (!player.hand) return [];
+type PairSide = 'left' | 'right';
+
+type PairingSelection = {
+  left: number[];
+  right: number[];
+};
+
+function samePair(first: PairEvaluation, second: PairEvaluation): boolean {
+  return first.cards.every((card) => second.cards.some((other) => sameCard(card, other)));
+}
+
+function pairRoleForSide(player: PlayerRoundState, side: PairSide): 'big' | 'small' {
+  if (!player.hand) throw new Error('玩家尚未锁定组牌。');
+  const pair = player.hand.pairs[side === 'left' ? 0 : 1];
+  return samePair(pair, player.hand.bigPair) ? 'big' : 'small';
+}
+
+function sideForPairRole(player: PlayerRoundState, pair: 'big' | 'small'): PairSide {
+  if (!player.hand) throw new Error('玩家尚未锁定组牌。');
   const selectedPair = pair === 'big' ? player.hand.bigPair : player.hand.smallPair;
+  return samePair(player.hand.pairs[0], selectedPair) ? 'left' : 'right';
+}
+
+function cardIndexesForSide(player: PlayerRoundState, side: PairSide): number[] {
+  if (!player.hand) return [];
+  const selectedPair = player.hand.pairs[side === 'left' ? 0 : 1];
   return player.cards
     .map((card, index) => selectedPair.cards.some((pairCard) => sameCard(card, pairCard)) ? index : -1)
     .filter((index) => index >= 0);
@@ -164,16 +187,79 @@ function FanHand({ cards, compact = false }: { cards: Card[]; compact?: boolean 
   );
 }
 
-function PairSummary({ title, pair }: { title: string; pair: PairEvaluation }) {
+function PairSummary({ title, pair, showValue = true }: { title: string; pair: PairEvaluation; showValue?: boolean }) {
   return (
     <div className="pair-summary">
       <div className="pair-summary-title">
         <strong>{title}</strong>
-        <span>{pairLabel(pair)}</span>
+        <span>{showValue ? pairLabel(pair) : pair.type === 'leopard' ? '豹' : ''}</span>
       </div>
       <div className="mini-cards">
         {pair.cards.map((card, index) => <CardView key={`${card.suit}-${card.rank}-${index}`} card={card} compact />)}
       </div>
+    </div>
+  );
+}
+
+function PairingZone({
+  title,
+  indexes,
+  cards,
+  onRemove,
+}: {
+  title: string;
+  indexes: number[];
+  cards: Card[];
+  onRemove: (index: number) => void;
+}) {
+  const pair = indexes.length === 2 ? evaluatePair(cards[indexes[0]], cards[indexes[1]]) : undefined;
+
+  return (
+    <div className={`pairing-zone ${indexes.length === 2 ? 'filled' : ''}`}>
+      <div className="pairing-zone-title">
+        <strong>{title}</strong>
+        {pair?.type === 'leopard' && <span>豹</span>}
+      </div>
+      <div className="pairing-zone-cards">
+        {indexes.map((index) => (
+          <button key={index} onClick={() => onRemove(index)} aria-label={`放回${cards[index].rank}`}>
+            <CardView card={cards[index]} />
+          </button>
+        ))}
+        {Array.from({ length: 2 - indexes.length }, (_, index) => (
+          <div className="pairing-card-slot" key={`slot-${index}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LockedGrouping({
+  player,
+  showSystemRole = false,
+  showValue = false,
+}: {
+  player: PlayerRoundState;
+  showSystemRole?: boolean;
+  showValue?: boolean;
+}) {
+  if (!player.hand) return null;
+  const leftRole = pairRoleForSide(player, 'left');
+  const rightRole = pairRoleForSide(player, 'right');
+  const roleLabel = (role: 'big' | 'small') => role === 'big' ? '大扑' : '小扑';
+
+  return (
+    <div className="locked-pairs">
+      <PairSummary
+        title={`左扑${showSystemRole ? `（系统判定：${roleLabel(leftRole)}）` : ''}`}
+        pair={player.hand.pairs[0]}
+        showValue={showValue}
+      />
+      <PairSummary
+        title={`右扑${showSystemRole ? `（系统判定：${roleLabel(rightRole)}）` : ''}`}
+        pair={player.hand.pairs[1]}
+        showValue={showValue}
+      />
     </div>
   );
 }
@@ -238,16 +324,25 @@ function ShowdownDetail({ state, result }: { state: RoundState; result: RoundRes
     if (player.counterPair) {
       const playerPair = player.counterPair === 'big' ? player.hand.bigPair : player.hand.smallPair;
       const dealerPair = player.counterPair === 'big' ? dealer.hand.bigPair : dealer.hand.smallPair;
+      const playerSide = sideForPairRole(player, player.counterPair);
+      const dealerSide = sideForPairRole(dealer, player.counterPair);
+      const pairRole = player.counterPair === 'big' ? '大扑' : '小扑';
       const comparison = comparePair(playerPair, dealerPair);
       return (
         <div className="showdown-card">
           <div className="showdown-title">
             <strong>{playerName(player.id)}</strong>
-            <span>单扑反攻 · {player.counterPair === 'big' ? '大扑' : '小扑'}</span>
+            <span>单扑反攻 · {playerSide === 'left' ? '左扑' : '右扑'}</span>
           </div>
-          <div className="compare-row"><span>闲家</span><PairSummary title={player.counterPair === 'big' ? '大扑' : '小扑'} pair={playerPair} /></div>
-          <div className="compare-row"><span>庄家</span><PairSummary title={player.counterPair === 'big' ? '大扑' : '小扑'} pair={dealerPair} /></div>
-          <div className="comparison-result">{compareText(comparison)} · 不触发扁担庄家</div>
+          <div className="compare-row">
+            <span>闲家</span>
+            <PairSummary title={`${playerSide === 'left' ? '左扑' : '右扑'}（${pairRole}）`} pair={playerPair} />
+          </div>
+          <div className="compare-row">
+            <span>庄家</span>
+            <PairSummary title={`${dealerSide === 'left' ? '左扑' : '右扑'}（${pairRole}）`} pair={dealerPair} />
+          </div>
+          <div className="comparison-result">系统实际比较：{pairRole} vs {pairRole} · {compareText(comparison)} · 不触发扁担庄家</div>
         </div>
       );
     }
@@ -262,17 +357,21 @@ function ShowdownDetail({ state, result }: { state: RoundState; result: RoundRes
           <strong>{playerName(player.id)}</strong>
           <span>{player.declaration === 'attack' ? '强攻' : '两扑总比牌'}</span>
         </div>
-        <div className="showdown-grid">
-          <div>
-            <span className="comparison-label">大扑：{compareText(big)}</span>
-            <PairSummary title="闲家大扑" pair={player.hand.bigPair} />
-            <PairSummary title="庄家大扑" pair={dealer.hand.bigPair} />
+        <div className="showdown-side-grid">
+          <div className="showdown-side-column">
+            <span className="comparison-label">左扑</span>
+            <PairSummary title={`闲家左扑（${pairRoleForSide(player, 'left') === 'big' ? '大扑' : '小扑'}）`} pair={player.hand.pairs[0]} />
+            <PairSummary title={`庄家左扑（${pairRoleForSide(dealer, 'left') === 'big' ? '大扑' : '小扑'}）`} pair={dealer.hand.pairs[0]} />
           </div>
-          <div>
-            <span className="comparison-label">小扑：{compareText(small)}</span>
-            <PairSummary title="闲家小扑" pair={player.hand.smallPair} />
-            <PairSummary title="庄家小扑" pair={dealer.hand.smallPair} />
+          <div className="showdown-side-column">
+            <span className="comparison-label">右扑</span>
+            <PairSummary title={`闲家右扑（${pairRoleForSide(player, 'right') === 'big' ? '大扑' : '小扑'}）`} pair={player.hand.pairs[1]} />
+            <PairSummary title={`庄家右扑（${pairRoleForSide(dealer, 'right') === 'big' ? '大扑' : '小扑'}）`} pair={dealer.hand.pairs[1]} />
           </div>
+        </div>
+        <div className="system-comparison">
+          <div><span>系统实际比较 · 大扑 vs 大扑</span><strong>{compareText(big)}</strong></div>
+          <div><span>系统实际比较 · 小扑 vs 小扑</span><strong>{compareText(small)}</strong></div>
         </div>
         <div className="comparison-result">
           {shoulderDealer ? '触发扁担庄家' : '未触发扁担庄家'}
@@ -297,9 +396,9 @@ export default function App() {
   const [playerCount, setPlayerCount] = useState(2);
   const [round, setRound] = useState<RoundState | null>(null);
   const [viewerId, setViewerId] = useState('dealer');
-  const [pairSelection, setPairSelection] = useState<Record<string, number[]>>({});
+  const [pairSelection, setPairSelection] = useState<Record<string, PairingSelection>>({});
   const [attackReveal, setAttackReveal] = useState<Record<string, number>>({});
-  const [counterPair, setCounterPair] = useState<'big' | 'small'>('big');
+  const [counterSide, setCounterSide] = useState<PairSide>('left');
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
   const [showdownRevealCount, setShowdownRevealCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -319,7 +418,7 @@ export default function App() {
     setViewerId('dealer');
     setPairSelection({});
     setAttackReveal({});
-    setCounterPair('big');
+    setCounterSide('left');
     setCounterReveal(undefined);
     setShowdownRevealCount(0);
     setErrorMessage(null);
@@ -350,27 +449,58 @@ export default function App() {
     if (round.phase === 'PAIRING') {
       if (viewer.hand) return <p className="action-hint">你已确认组牌。切换到尚未组牌的玩家继续。</p>;
       if (viewer.cards.length !== 4) return <p className="action-hint">当前玩家还没有 4 张牌。</p>;
-      const selectedCards = pairSelection[viewer.id] ?? [];
-      const grouping: Grouping | undefined = selectedCards.length === 4
-        ? [[selectedCards[0], selectedCards[1]], [selectedCards[2], selectedCards[3]]] as Grouping
+      const selection = pairSelection[viewer.id] ?? { left: [], right: [] };
+      const groupedIndexes = [...selection.left, ...selection.right];
+      const grouping: Grouping | undefined = selection.left.length === 2 && selection.right.length === 2
+        ? [[selection.left[0], selection.left[1]], [selection.right[0], selection.right[1]]] as Grouping
         : undefined;
-      const preview = grouping
-        ? arrangeHand(viewer.cards as [Card, Card, Card, Card], grouping)
+      const leftPreview = selection.left.length === 2
+        ? evaluatePair(viewer.cards[selection.left[0]], viewer.cards[selection.left[1]])
         : undefined;
+      const rightPreview = selection.right.length === 2
+        ? evaluatePair(viewer.cards[selection.right[0]], viewer.cards[selection.right[1]])
+        : undefined;
+      const isWaterFish = leftPreview?.type === 'leopard' && rightPreview?.type === 'leopard';
+      const addCard = (index: number) => {
+        setPairSelection((value) => {
+          const current = value[viewer.id] ?? { left: [], right: [] };
+          if (current.left.includes(index) || current.right.includes(index)) return value;
+          if (current.left.length < 2) {
+            return { ...value, [viewer.id]: { ...current, left: [...current.left, index] } };
+          }
+          if (current.right.length < 2) {
+            return { ...value, [viewer.id]: { ...current, right: [...current.right, index] } };
+          }
+          return value;
+        });
+      };
+      const removeCard = (side: PairSide, index: number) => {
+        setPairSelection((value) => {
+          const current = value[viewer.id] ?? { left: [], right: [] };
+          return {
+            ...value,
+            [viewer.id]: {
+              ...current,
+              [side]: current[side].filter((item) => item !== index),
+            },
+          };
+        });
+      };
       return (
         <>
-          <div className="action-title">{playerName(viewer.id)} · 真人分扑组牌</div>
-          <p className="action-hint">按顺序点击四张牌：前两张组成左扑，后两张组成右扑。系统自动判断大小扑。</p>
+          <div className="action-title">{playerName(viewer.id)} · 分扑</div>
           <div className="selectable-cards hand-fan selectable-fan">
-            {viewer.cards.map((card, index) => (
-              <button key={`${card.suit}-${card.rank}`} className={`${selectedCards.includes(index) ? 'selected-card' : ''} fan-select-card`}
-                onClick={() => setPairSelection((value) => ({ ...value, [viewer.id]: selectedCards.includes(index) ? selectedCards.filter((item) => item !== index) : [...selectedCards, index] }))}>
+            {viewer.cards.map((card, index) => groupedIndexes.includes(index) ? null : (
+              <button key={`${card.suit}-${card.rank}`} className="fan-select-card" onClick={() => addCard(index)}>
                 <CardView card={card} />
-                {selectedCards.includes(index) && <span>{selectedCards.indexOf(index) < 2 ? '左扑' : '右扑'}</span>}
               </button>
             ))}
           </div>
-          {preview && <div className="locked-pairs"><PairSummary title="左扑" pair={preview.pairs[0]} /><PairSummary title="右扑" pair={preview.pairs[1]} /></div>}
+          <div className="pairing-zones">
+            <PairingZone title="左扑" indexes={selection.left} cards={viewer.cards} onRemove={(index) => removeCard('left', index)} />
+            <PairingZone title="右扑" indexes={selection.right} cards={viewer.cards} onRemove={(index) => removeCard('right', index)} />
+          </div>
+          {isWaterFish && <span className="water-fish-badge">水鱼</span>}
           <button
             className="confirm-button"
             disabled={!grouping}
@@ -460,7 +590,8 @@ export default function App() {
       if (viewerId !== target.id) return <p className="action-hint">当前轮到 {playerName(target.id)} 响应。</p>;
 
       if (target.declaration === 'open' && target.dealerAction === 'kill') {
-        const indexes = cardIndexesForPair(target, counterPair);
+        const indexes = cardIndexesForSide(target, counterSide);
+        const internalPair = pairRoleForSide(target, counterSide);
         return (
           <>
             <div className="action-title">开牌被杀 · {playerName(target.id)} 响应</div>
@@ -470,13 +601,13 @@ export default function App() {
             <div className="counter-panel">
               <span>或选择单扑反攻：</span>
               <div className="target-tabs">
-                <button className={counterPair === 'big' ? 'selected' : ''} onClick={() => { setCounterPair('big'); setCounterReveal(undefined); }}>大扑</button>
-                <button className={counterPair === 'small' ? 'selected' : ''} onClick={() => { setCounterPair('small'); setCounterReveal(undefined); }}>小扑</button>
+                <button className={counterSide === 'left' ? 'selected' : ''} onClick={() => { setCounterSide('left'); setCounterReveal(undefined); }}>反攻左扑</button>
+                <button className={counterSide === 'right' ? 'selected' : ''} onClick={() => { setCounterSide('right'); setCounterReveal(undefined); }}>反攻右扑</button>
               </div>
               <div className="selectable-cards">
                 {indexes.map((index) => (
                   <button key={index} className={counterReveal === index ? 'selected-card' : ''} onClick={() => setCounterReveal(index)}>
-                    <CardView card={target.cards[index]} compact />
+                    <CardView card={target.cards[index]} compact marker={counterReveal === index ? '反攻标记' : undefined} />
                   </button>
                 ))}
               </div>
@@ -487,7 +618,7 @@ export default function App() {
                   type: 'PLAYER_RESPOND',
                   actorId: target.id,
                   response: 'counter',
-                  pair: counterPair,
+                  pair: internalPair,
                   revealCardIndex: counterReveal,
                 })}
               >
@@ -618,10 +749,7 @@ export default function App() {
                 <div className="showdown-dealer">
                   <span className="eyebrow">庄家已开牌</span>
                   <FanHand cards={round.players[round.dealerId].cards} compact />
-                  <div className="locked-pairs">
-                    <PairSummary title="大扑" pair={round.players[round.dealerId].hand!.bigPair} />
-                    <PairSummary title="小扑" pair={round.players[round.dealerId].hand!.smallPair} />
-                  </div>
+                  <LockedGrouping player={round.players[round.dealerId]} showSystemRole showValue />
                 </div>
               )}
 
@@ -655,14 +783,14 @@ export default function App() {
             </section>
           )}
 
-          <section className="player-dock">
+          <section className={`player-dock ${round.phase === 'PAIRING' ? 'pairing-dock' : ''}`}>
             {viewer && round.phase !== 'PAIRING' && (
               <div className="player-dock-hand">
                 <div className="dock-player-label">
                   <strong>{playerName(viewer.id)}</strong>
                   <span>{statusLabel(round, viewer)}</span>
                 </div>
-                <FanHand cards={viewer.cards} compact />
+                {viewer.hand ? <LockedGrouping player={viewer} /> : <FanHand cards={viewer.cards} compact />}
                 {viewer.hand?.isWaterFish && <span className="water-fish-badge">水鱼</span>}
               </div>
             )}
