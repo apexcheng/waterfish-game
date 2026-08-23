@@ -113,6 +113,30 @@ test('密牌时庄家只能认输或杀，认输按密牌倍数直接结算', ()
   assert.equal(state.results[0].multiplier, 2);
 });
 
+test('开牌被杀后单扑反攻必须记录所选扑中的公开标记牌', () => {
+  let state = createRound({ dealerId: 'dealer', playerIds: ['p1'], deck: deck.slice(0, 8) });
+  state = dispatchRound(state, { type: 'DEAL', actorId: 'dealer', targetId: 'dealer', count: 4 });
+  state = dispatchRound(state, { type: 'DEAL', actorId: 'dealer', targetId: 'p1', count: 4 });
+  state = dispatchRound(state, { type: 'LOCK_HAND', actorId: 'dealer', grouping: GROUPINGS[0] });
+  state = dispatchRound(state, { type: 'LOCK_HAND', actorId: 'p1', grouping: GROUPINGS[0] });
+  state = dispatchRound(state, { type: 'DECLARE', actorId: 'p1', declaration: 'open' });
+  state = dispatchRound(state, { type: 'DEALER_DECIDE', actorId: 'dealer', decision: 'kill' });
+
+  assert.throws(
+    () => dispatchRound(state, {
+      type: 'PLAYER_RESPOND', actorId: 'p1', response: 'counter', pair: 'big', revealCardIndex: 2,
+    }),
+    /标记牌必须来自所选/
+  );
+
+  state = dispatchRound(state, {
+    type: 'PLAYER_RESPOND', actorId: 'p1', response: 'counter', pair: 'big', revealCardIndex: 0,
+  });
+  assert.equal(state.players.p1.counterPair, 'big');
+  assert.equal(state.players.p1.counterRevealCardIndex, 0);
+  assert.equal(state.phase, 'SHOWDOWN');
+});
+
 test('庄家水鱼时跳过声明阶段，所有闲家直接进入四倍结算', () => {
   const waterFishDeck: Card[] = [
     c('K', 'spades'), c('K', 'hearts'), c('7', 'diamonds'), c('7', 'clubs'),

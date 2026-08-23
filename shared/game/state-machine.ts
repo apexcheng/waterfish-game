@@ -34,6 +34,7 @@ export type PlayerRoundState = {
   dealerAction?: 'pass' | 'kill';
   stage?: InteractionStage;
   counterPair?: 'big' | 'small';
+  counterRevealCardIndex?: number;
 };
 
 export type RoundResult = Settlement & {
@@ -73,6 +74,7 @@ export type RoundAction =
       actorId: string;
       response: 'accept' | 'counter';
       pair?: 'big' | 'small';
+      revealCardIndex?: number;
     }
   | { type: 'SHOWDOWN'; actorId: string }
   | { type: 'COMPLETE_ROUND'; actorId: string };
@@ -167,7 +169,7 @@ export function dispatchRound(state: RoundState, action: RoundAction): RoundStat
     case 'PLAYER_RESPOND':
       requirePhase(next, 'PLAYER_RESPONSE');
       if (action.actorId !== next.currentTargetId) throw new Error('只能由当前闲家响应。');
-      handlePlayerResponse(next, action.response, action.pair);
+      handlePlayerResponse(next, action.response, action.pair, action.revealCardIndex);
       return next;
 
     case 'SHOWDOWN':
@@ -312,7 +314,8 @@ function handleDealerDecision(
 function handlePlayerResponse(
   state: RoundState,
   response: 'accept' | 'counter',
-  pair?: 'big' | 'small'
+  pair?: 'big' | 'small',
+  revealCardIndex?: number
 ): void {
   const player = currentPlayer(state);
   if (player.stage !== 'waiting-player') throw new Error('当前不是闲家的响应节点。');
@@ -337,7 +340,24 @@ function handlePlayerResponse(
 
   if (player.declaration === 'open' && player.dealerAction === 'kill') {
     if (!pair) throw new Error('开牌被杀后反攻必须选择大扑或小扑。');
+    if (
+      revealCardIndex === undefined ||
+      !Number.isInteger(revealCardIndex) ||
+      revealCardIndex < 0 ||
+      revealCardIndex > 3
+    ) {
+      throw new Error('单扑反攻必须选择该扑中的一张牌作为公开标记。');
+    }
+
+    const hand = requireHand(player);
+    const selectedPair = pair === 'big' ? hand.bigPair : hand.smallPair;
+    const revealCard = player.cards[revealCardIndex];
+    if (!selectedPair.cards.some((card) => sameCard(card, revealCard))) {
+      throw new Error('反攻标记牌必须来自所选的大扑或小扑。');
+    }
+
     player.counterPair = pair;
+    player.counterRevealCardIndex = revealCardIndex;
     player.stage = 'pending-showdown';
     advanceTarget(state);
     return;
@@ -422,4 +442,8 @@ function requireHand(player: PlayerRoundState): HandEvaluation {
 function asFourCards(cards: Card[]): [Card, Card, Card, Card] {
   if (cards.length !== 4) throw new Error('必须正好四张牌。');
   return [cards[0], cards[1], cards[2], cards[3]];
+}
+
+function sameCard(first: Card, second: Card): boolean {
+  return first.rank === second.rank && first.suit === second.suit;
 }
