@@ -62,11 +62,6 @@ function sameCard(first: Card, second: Card): boolean {
 
 type PairSide = 'left' | 'right';
 
-type PairingSelection = {
-  left: number[];
-  right: number[];
-};
-
 type TableActionFlash = {
   playerId: string;
   label: string;
@@ -202,39 +197,6 @@ function PairSummary({ title, pair, showValue = true }: { title: string; pair: P
       </div>
       <div className="mini-cards">
         {pair.cards.map((card, index) => <CardView key={`${card.suit}-${card.rank}-${index}`} card={card} compact />)}
-      </div>
-    </div>
-  );
-}
-
-function PairingZone({
-  title,
-  indexes,
-  cards,
-  onRemove,
-}: {
-  title: string;
-  indexes: number[];
-  cards: Card[];
-  onRemove: (index: number) => void;
-}) {
-  const pair = indexes.length === 2 ? evaluatePair(cards[indexes[0]], cards[indexes[1]]) : undefined;
-
-  return (
-    <div className={`pairing-zone ${indexes.length === 2 ? 'filled' : ''}`}>
-      <div className="pairing-zone-title">
-        <strong>{title}</strong>
-        {pair?.type === 'leopard' && <span>豹</span>}
-      </div>
-      <div className="pairing-zone-cards">
-        {indexes.map((index) => (
-          <button key={index} onClick={() => onRemove(index)} aria-label={`放回${cards[index].rank}`}>
-            <CardView card={cards[index]} />
-          </button>
-        ))}
-        {Array.from({ length: 2 - indexes.length }, (_, index) => (
-          <div className="pairing-card-slot" key={`slot-${index}`} />
-        ))}
       </div>
     </div>
   );
@@ -448,7 +410,9 @@ export default function App() {
   const [playerCount, setPlayerCount] = useState(2);
   const [round, setRound] = useState<RoundState | null>(null);
   const [viewerId, setViewerId] = useState('dealer');
-  const [pairSelection, setPairSelection] = useState<Record<string, PairingSelection>>({});
+  const [pairingOrder, setPairingOrder] = useState<Record<string, number[]>>({});
+  const [pairingSelectedIndex, setPairingSelectedIndex] = useState<number | undefined>();
+  const [handoffTargetId, setHandoffTargetId] = useState<string | null>(null);
   const [attackReveal, setAttackReveal] = useState<Record<string, number>>({});
   const [counterSide, setCounterSide] = useState<PairSide>('left');
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
@@ -475,7 +439,9 @@ export default function App() {
     }
     setRound(nextRound);
     setViewerId('dealer');
-    setPairSelection({});
+    setPairingOrder({});
+    setPairingSelectedIndex(undefined);
+    setHandoffTargetId(null);
     setAttackReveal({});
     setCounterSide('left');
     setCounterReveal(undefined);
@@ -490,6 +456,35 @@ export default function App() {
       label,
       sequence: (current?.sequence ?? 0) + 1,
     }));
+  };
+
+  const nextViewerForRound = (state: RoundState, actorId: string): string | null => {
+    if (state.phase === 'ROUND_END') return null;
+    if (state.phase === 'DEALER_ACTION' || state.phase === 'SHOWDOWN' || state.phase === 'SETTLEMENT') {
+      return state.dealerId;
+    }
+    if (state.phase === 'PLAYER_RESPONSE' && state.currentTargetId) {
+      return state.currentTargetId;
+    }
+
+    const actorIndex = state.playerOrder.indexOf(actorId);
+    const orderedIds = actorIndex >= 0
+      ? [...state.playerOrder.slice(actorIndex + 1), ...state.playerOrder.slice(0, actorIndex + 1)]
+      : state.playerOrder;
+    return orderedIds.find((id) => isActionable(state, id)) ?? null;
+  };
+
+  const requestHandoff = (targetId: string) => {
+    if (targetId === viewerId) return;
+    setPairingSelectedIndex(undefined);
+    setCounterReveal(undefined);
+    setHandoffTargetId(targetId);
+  };
+
+  const acceptHandoff = () => {
+    if (!handoffTargetId) return;
+    setViewerId(handoffTargetId);
+    setHandoffTargetId(null);
   };
 
   const dispatch = (action: RoundAction) => {
@@ -527,6 +522,10 @@ export default function App() {
         const showdownCount = nextRound.results.filter(resultNeedsShowdown).length;
         setShowdownRevealCount(Math.min(1, showdownCount));
       }
+      const nextViewerId = nextViewerForRound(nextRound, action.actorId);
+      if (nextViewerId && nextViewerId !== viewerId) {
+        requestHandoff(nextViewerId);
+      }
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : '操作失败。');
@@ -543,64 +542,53 @@ export default function App() {
     if (round.phase === 'PAIRING') {
       if (viewer.hand) return <p className="action-hint">你已确认组牌。切换到尚未组牌的玩家继续。</p>;
       if (viewer.cards.length !== 4) return <p className="action-hint">当前玩家还没有 4 张牌。</p>;
-      const selection = pairSelection[viewer.id] ?? { left: [], right: [] };
-      const groupedIndexes = [...selection.left, ...selection.right];
-      const grouping: Grouping | undefined = selection.left.length === 2 && selection.right.length === 2
-        ? [[selection.left[0], selection.left[1]], [selection.right[0], selection.right[1]]] as Grouping
-        : undefined;
-      const leftPreview = selection.left.length === 2
-        ? evaluatePair(viewer.cards[selection.left[0]], viewer.cards[selection.left[1]])
-        : undefined;
-      const rightPreview = selection.right.length === 2
-        ? evaluatePair(viewer.cards[selection.right[0]], viewer.cards[selection.right[1]])
-        : undefined;
+      const order = pairingOrder[viewer.id] ?? [0, 1, 2, 3];
+      const grouping = [[order[0], order[1]], [order[2], order[3]]] as Grouping;
+      const leftPreview = evaluatePair(viewer.cards[order[0]], viewer.cards[order[1]]);
+      const rightPreview = evaluatePair(viewer.cards[order[2]], viewer.cards[order[3]]);
       const isWaterFish = leftPreview?.type === 'leopard' && rightPreview?.type === 'leopard';
-      const addCard = (index: number) => {
-        setPairSelection((value) => {
-          const current = value[viewer.id] ?? { left: [], right: [] };
-          if (current.left.includes(index) || current.right.includes(index)) return value;
-          if (current.left.length < 2) {
-            return { ...value, [viewer.id]: { ...current, left: [...current.left, index] } };
-          }
-          if (current.right.length < 2) {
-            return { ...value, [viewer.id]: { ...current, right: [...current.right, index] } };
-          }
-          return value;
+      const selectForSwap = (position: number) => {
+        if (pairingSelectedIndex === undefined) {
+          setPairingSelectedIndex(position);
+          return;
+        }
+        if (pairingSelectedIndex === position) {
+          setPairingSelectedIndex(undefined);
+          return;
+        }
+        setPairingOrder((value) => {
+          const next = [...(value[viewer.id] ?? [0, 1, 2, 3])];
+          [next[pairingSelectedIndex], next[position]] = [next[position], next[pairingSelectedIndex]];
+          return { ...value, [viewer.id]: next };
         });
-      };
-      const removeCard = (side: PairSide, index: number) => {
-        setPairSelection((value) => {
-          const current = value[viewer.id] ?? { left: [], right: [] };
-          return {
-            ...value,
-            [viewer.id]: {
-              ...current,
-              [side]: current[side].filter((item) => item !== index),
-            },
-          };
-        });
+        setPairingSelectedIndex(undefined);
       };
       return (
         <>
-          <div className="action-title">{playerName(viewer.id)} · 分扑</div>
-          <div className="selectable-cards hand-fan selectable-fan">
-            {viewer.cards.map((card, index) => groupedIndexes.includes(index) ? null : (
-              <button key={`${card.suit}-${card.rank}`} className="fan-select-card" onClick={() => addCard(index)}>
-                <CardView card={card} />
+          <div className="action-title">{playerName(viewer.id)} · 摆两扑</div>
+          <p className="pairing-instruction">左边两张一扑，右边两张一扑。点两张牌即可交换位置。</p>
+          <div className="direct-pairing-hand" aria-label="调整四张牌的分扑位置">
+            {order.map((cardIndex, position) => (
+              <button
+                key={`${viewer.cards[cardIndex].suit}-${viewer.cards[cardIndex].rank}`}
+                className={pairingSelectedIndex === position ? 'selected' : ''}
+                onClick={() => selectForSwap(position)}
+                aria-label={`第${position + 1}张牌 ${viewer.cards[cardIndex].rank}，点击交换位置`}
+              >
+                <CardView card={viewer.cards[cardIndex]} />
               </button>
             ))}
           </div>
-          <div className="pairing-zones">
-            <PairingZone title="左扑" indexes={selection.left} cards={viewer.cards} onRemove={(index) => removeCard('left', index)} />
-            <PairingZone title="右扑" indexes={selection.right} cards={viewer.cards} onRemove={(index) => removeCard('right', index)} />
+          <div className="direct-pairing-labels" aria-hidden="true">
+            <span>左扑{leftPreview.type === 'leopard' ? ' · 豹' : ''}</span>
+            <span>右扑{rightPreview.type === 'leopard' ? ' · 豹' : ''}</span>
           </div>
           {isWaterFish && <span className="water-fish-badge">水鱼</span>}
           <button
             className="confirm-button"
-            disabled={!grouping}
-            onClick={() => dispatch({ type: 'LOCK_HAND', actorId: viewer.id, grouping: grouping! })}
+            onClick={() => dispatch({ type: 'LOCK_HAND', actorId: viewer.id, grouping })}
           >
-            确认组牌并锁定
+            摆好了
           </button>
         </>
       );
@@ -801,15 +789,9 @@ export default function App() {
               <strong>{PHASE_LABEL[round.phase]}</strong>
               {round.currentTargetId && <span>· {playerName(round.currentTargetId)}</span>}
             </div>
-            <div className="identity-switcher">
-              <span>换位</span>
-              <div>
-                {round.playerOrder.map((id) => (
-                  <button key={id} className={`${viewerId === id ? 'selected' : ''} ${isActionable(round, id) ? 'needs-action' : ''}`} onClick={() => setViewerId(id)}>
-                    {playerName(id)}
-                  </button>
-                ))}
-              </div>
+            <div className="current-holder">
+              <span>当前拿手机</span>
+              <strong>{playerName(viewerId)}</strong>
             </div>
           </section>
 
@@ -911,6 +893,17 @@ export default function App() {
               {renderActionPanel()}
             </div>
           </section>
+
+          {handoffTargetId && (
+            <section className="handoff-screen" aria-modal="true" role="dialog" aria-labelledby="handoff-title">
+              <div className="handoff-card">
+                <span className="handoff-kicker">轮到下一位</span>
+                <h2 id="handoff-title">把手机交给 {playerName(handoffTargetId)}</h2>
+                <p>牌面已遮住。其他人不要看屏幕。</p>
+                <button onClick={acceptHandoff}>我是 {playerName(handoffTargetId)} · 查看手牌</button>
+              </div>
+            </section>
+          )}
         </>
       )}
     </main>

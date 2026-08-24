@@ -232,6 +232,27 @@ select,
   box-shadow: 0 0 0 3px #0b2921;
 }
 
+.current-holder {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  padding: 5px 10px;
+}
+
+.current-holder span {
+  color: #80968c;
+  font-size: 10px;
+}
+
+.current-holder strong {
+  color: #f5d58e;
+  font-size: 12px;
+}
+
 .error-banner {
   display: grid;
   gap: 3px;
@@ -675,6 +696,110 @@ select,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-top: 4px;
+}
+
+.pairing-instruction {
+  margin-bottom: 8px;
+  color: #93a99f;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.direct-pairing-hand {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 72px));
+  justify-content: center;
+  align-items: end;
+  gap: 6px;
+  padding: 8px 0 4px;
+}
+
+.direct-pairing-hand button {
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+  border: 2px solid transparent;
+  border-radius: 11px;
+  background: transparent;
+  padding: 4px;
+  transition: transform 130ms ease, border-color 130ms ease, background 130ms ease;
+}
+
+.direct-pairing-hand button:nth-child(2) {
+  margin-right: 12px;
+}
+
+.direct-pairing-hand button:nth-child(3) {
+  margin-left: 12px;
+}
+
+.direct-pairing-hand button.selected {
+  transform: translateY(-8px);
+  border-color: #e3b65c;
+  background: rgba(227, 182, 92, 0.1);
+}
+
+.direct-pairing-hand .playing-card {
+  width: min(15vw, 64px);
+}
+
+.direct-pairing-labels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 34px;
+  width: min(100%, 322px);
+  margin: 2px auto 0;
+  color: #d8c28f;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.handoff-screen {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(3, 17, 14, 0.96);
+  padding: 24px;
+  backdrop-filter: blur(18px);
+}
+
+.handoff-card {
+  width: min(100%, 420px);
+  display: grid;
+  gap: 12px;
+  text-align: center;
+}
+
+.handoff-kicker {
+  color: #98b1a5;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.handoff-card h2 {
+  margin: 0;
+  font-size: clamp(24px, 7vw, 34px);
+}
+
+.handoff-card p {
+  margin: 0;
+  color: #91a69d;
+  font-size: 13px;
+}
+
+.handoff-card button {
+  min-height: 54px;
+  margin-top: 8px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 16px;
+  background: #e3b65c;
+  color: #172019;
+  font-weight: 900;
 }
 
 .pairing-zone {
