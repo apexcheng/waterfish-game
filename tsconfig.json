@@ -8,6 +8,5 @@
     "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   },
-  "include": ["shared/**/*.ts", "client/**/*.ts", "client/**/*.tsx", "vite.config.ts"]
+  "include": ["shared/**/*.ts", "server/**/*.ts", "client/**/*.ts", "client/**/*.tsx", "vite.config.ts"]
 }
-

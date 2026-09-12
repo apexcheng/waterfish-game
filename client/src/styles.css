@@ -20,7 +20,8 @@ body {
 }
 
 button,
-select {
+select,
+input {
   font: inherit;
 }
 
@@ -119,6 +120,165 @@ select,
   border-radius: 12px;
   background: #153f33;
   padding: 0 14px;
+}
+
+.mode-picker {
+  min-height: 70vh;
+}
+
+.mode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+button.secondary-button,
+.text-button {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4eee9;
+}
+
+.text-button {
+  min-height: 38px;
+  border-radius: 11px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+
+.room-form,
+.waiting-room {
+  width: min(100%, 520px);
+  margin: 54px auto 0;
+  padding: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 22px;
+  background: rgba(8, 34, 28, 0.88);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18);
+}
+
+.room-form {
+  display: grid;
+  gap: 18px;
+}
+
+.room-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.room-tabs button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #9eb0a8;
+  cursor: pointer;
+}
+
+.room-tabs button.selected {
+  background: #215c49;
+  color: #fff8e9;
+  font-weight: 800;
+}
+
+.room-form label {
+  display: grid;
+  gap: 7px;
+  color: #b8c9c1;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.room-form input {
+  min-height: 46px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 12px;
+  outline: none;
+  background: #0b2b23;
+  color: #fff;
+  padding: 0 14px;
+}
+
+.room-form input:focus {
+  border-color: #d7ae5e;
+  box-shadow: 0 0 0 3px rgba(215, 174, 94, 0.12);
+}
+
+.primary-button {
+  min-height: 46px;
+  border: 0;
+  border-radius: 12px;
+  background: #e3b65c;
+  color: #182019;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.waiting-room {
+  display: grid;
+  gap: 20px;
+}
+
+.room-code-card {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 22px;
+  border-radius: 16px;
+  background: rgba(227, 182, 92, 0.09);
+}
+
+.room-code-card span,
+.room-code-card small,
+.waiting-hint {
+  color: #9eb0a8;
+}
+
+.room-code-card strong {
+  color: #f1cd82;
+  font-size: 34px;
+  letter-spacing: 0.18em;
+}
+
+.room-player-list {
+  display: grid;
+  gap: 8px;
+}
+
+.room-player {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.room-player > span:last-child {
+  color: #9eb0a8;
+  font-size: 12px;
+}
+
+.online-dot,
+.offline-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #55d999;
+  box-shadow: 0 0 10px rgba(85, 217, 153, 0.7);
+}
+
+.offline-dot {
+  background: #75817c;
+  box-shadow: none;
 }
 
 .round-controls button,
