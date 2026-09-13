@@ -11,7 +11,6 @@ export type RoundPhase =
   | 'DECLARING'
   | 'DEALER_ACTION'
   | 'PLAYER_RESPONSE'
-  | 'SHOWDOWN'
   | 'SETTLEMENT'
   | 'ROUND_END';
 
@@ -21,7 +20,6 @@ type InteractionStage =
   | 'waiting-dealer'
   | 'waiting-player'
   | 'waiting-counter-dealer'
-  | 'pending-showdown'
   | 'resolved';
 
 export type PlayerRoundState = {
@@ -76,7 +74,6 @@ export type RoundAction =
       pair?: 'big' | 'small';
       revealCardIndex?: number;
     }
-  | { type: 'SHOWDOWN'; actorId: string }
   | { type: 'COMPLETE_ROUND'; actorId: string };
 
 export function createRound(options: {
@@ -172,13 +169,6 @@ export function dispatchRound(state: RoundState, action: RoundAction): RoundStat
       handlePlayerResponse(next, action.response, action.pair, action.revealCardIndex);
       return next;
 
-    case 'SHOWDOWN':
-      requirePhase(next, 'SHOWDOWN');
-      requireDealer(next, action.actorId);
-      resolveShowdown(next);
-      next.phase = 'SETTLEMENT';
-      return next;
-
     case 'COMPLETE_ROUND':
       requirePhase(next, 'SETTLEMENT');
       requireDealer(next, action.actorId);
@@ -241,8 +231,10 @@ function advanceTarget(state: RoundState): void {
     const player = state.players[playerId];
 
     if (player.declaration === 'attack') {
-      player.stage = 'pending-showdown';
-      continue;
+      state.currentTargetId = playerId;
+      player.stage = 'waiting-dealer';
+      state.phase = 'DEALER_ACTION';
+      return;
     }
 
     player.stage = 'waiting-dealer';
@@ -252,10 +244,7 @@ function advanceTarget(state: RoundState): void {
   }
 
   state.currentTargetId = null;
-  const hasShowdown = nonDealerPlayers(state).some(
-    (player) => player.stage === 'pending-showdown'
-  );
-  state.phase = hasShowdown ? 'SHOWDOWN' : 'SETTLEMENT';
+  state.phase = 'SETTLEMENT';
 }
 
 function handleDealerDecision(
@@ -272,7 +261,8 @@ function handleDealerDecision(
       return;
     }
     if (decision === 'compare') {
-      player.stage = 'pending-showdown';
+      resolveComparison(state, player);
+      player.stage = 'resolved';
       advanceTarget(state);
       return;
     }
@@ -280,6 +270,14 @@ function handleDealerDecision(
   }
 
   if (player.stage !== 'waiting-dealer') throw new Error('当前不是庄家的决策节点。');
+
+  if (player.declaration === 'attack') {
+    if (decision !== 'compare') throw new Error('面对强攻只能立即比牌。');
+    resolveComparison(state, player);
+    player.stage = 'resolved';
+    advanceTarget(state);
+    return;
+  }
 
   if (player.declaration === 'open') {
     if (decision !== 'pass' && decision !== 'kill') throw new Error('面对开牌只能过或杀。');
@@ -358,13 +356,15 @@ function handlePlayerResponse(
 
     player.counterPair = pair;
     player.counterRevealCardIndex = revealCardIndex;
-    player.stage = 'pending-showdown';
+    resolveComparison(state, player);
+    player.stage = 'resolved';
     advanceTarget(state);
     return;
   }
 
   if (player.declaration === 'closed' && player.dealerAction === 'kill') {
-    player.stage = 'pending-showdown';
+    resolveComparison(state, player);
+    player.stage = 'resolved';
     advanceTarget(state);
     return;
   }
@@ -372,32 +372,27 @@ function handlePlayerResponse(
   throw new Error('当前状态不能反攻。');
 }
 
-function resolveShowdown(state: RoundState): void {
+function resolveComparison(state: RoundState, player: PlayerRoundState): void {
   const dealerHand = requireHand(state.players[state.dealerId]);
+  const playerHand = requireHand(player);
+  let context: SettlementContext;
 
-  for (const player of nonDealerPlayers(state)) {
-    if (player.stage !== 'pending-showdown') continue;
-    const playerHand = requireHand(player);
-    let context: SettlementContext;
-
-    if (player.declaration === 'attack') {
-      context = { type: 'attack', dealer: dealerHand, player: playerHand };
-    } else if (player.declaration === 'closed') {
-      context = { type: 'closed-kill-counter', dealer: dealerHand, player: playerHand };
-    } else if (player.dealerAction === 'pass') {
-      context = { type: 'open-pass-counter-showdown', dealer: dealerHand, player: playerHand };
-    } else {
-      context = {
-        type: 'open-kill-counter',
-        dealer: dealerHand,
-        player: playerHand,
-        pair: player.counterPair!,
-      };
-    }
-
-    addResult(state, player.id, resolveSettlement(context));
-    player.stage = 'resolved';
+  if (player.declaration === 'attack') {
+    context = { type: 'attack', dealer: dealerHand, player: playerHand };
+  } else if (player.declaration === 'closed') {
+    context = { type: 'closed-kill-counter', dealer: dealerHand, player: playerHand };
+  } else if (player.dealerAction === 'pass') {
+    context = { type: 'open-pass-counter-showdown', dealer: dealerHand, player: playerHand };
+  } else {
+    context = {
+      type: 'open-kill-counter',
+      dealer: dealerHand,
+      player: playerHand,
+      pair: player.counterPair!,
+    };
   }
+
+  addResult(state, player.id, resolveSettlement(context));
 }
 
 function addResult(state: RoundState, playerId: string, settlement: Settlement): void {

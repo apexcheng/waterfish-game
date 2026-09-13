@@ -44,7 +44,6 @@ const PHASE_LABEL: Record<RoundState['phase'], string> = {
   DECLARING: '玩法选择',
   DEALER_ACTION: '庄家处理',
   PLAYER_RESPONSE: '闲家响应',
-  SHOWDOWN: '最终比牌',
   SETTLEMENT: '结算',
   ROUND_END: '本局结束',
 };
@@ -119,13 +118,23 @@ function cardIndexesForSide(player: PlayerRoundState, side: PairSide): number[] 
     .filter((index) => index >= 0);
 }
 
-function resultNeedsShowdown(result: RoundResult): boolean {
+function resultWasCompared(result: RoundResult): boolean {
   return result.reason.includes('反攻成功') || result.reason.includes('反攻失败') || result.reason.includes('强攻');
 }
 
-function playerWasShowdown(state: RoundState, playerId: string): boolean {
+function playerWasCompared(state: RoundState, playerId: string): boolean {
   const result = state.results.find((item) => item.playerId === playerId);
-  return Boolean(result && resultNeedsShowdown(result));
+  return Boolean(result && resultWasCompared(result));
+}
+
+function drinkTotalForPlayer(state: RoundState | ClientRoundState, playerId: string): number {
+  return state.results.reduce((total, result) => result.loserId === playerId ? total + result.multiplier : total, 0);
+}
+
+function drinkAmountLabel(amount: number): string {
+  if (amount === 0.5) return '半杯';
+  if (Number.isInteger(amount)) return `${amount}杯`;
+  return `${amount}杯`;
 }
 
 function shouldRevealCard(
@@ -137,6 +146,7 @@ function shouldRevealCard(
   if (viewerId === owner.id) return true;
 
   if (owner.id === state.dealerId) {
+    if (state.results.some(resultWasCompared)) return true;
     return state.phase === 'SETTLEMENT' || state.phase === 'ROUND_END';
   }
 
@@ -144,7 +154,7 @@ function shouldRevealCard(
   if (owner.declaration === 'attack' && owner.revealCardIndex === cardIndex) return true;
   if (owner.counterRevealCardIndex === cardIndex) return true;
 
-  if ((state.phase === 'SETTLEMENT' || state.phase === 'ROUND_END') && playerWasShowdown(state, owner.id)) {
+  if (playerWasCompared(state, owner.id)) {
     return true;
   }
 
@@ -155,7 +165,6 @@ function statusLabel(state: RoundState | ClientRoundState, player: PlayerRoundSt
   if (state.phase === 'DEALING') return `已发 ${player.cards.length}/4`;
   if (!hasLockedHand(state, player)) return '等待组牌';
   if (isWaterFish(state, player)) return '水鱼';
-  if (player.stage === 'pending-showdown') return '等待 Showdown';
   if (player.stage === 'resolved') return '已结算';
   if (player.stage === 'waiting-dealer') return '等待庄家处理';
   if (player.stage === 'waiting-counter-dealer') return '反攻 · 等待庄家';
@@ -176,7 +185,7 @@ function isActionable(state: RoundState | ClientRoundState, playerId: string): b
   if (state.phase === 'DECLARING') return playerId !== state.dealerId && !player.declaration && !isWaterFish(state, player);
   if (state.phase === 'DEALER_ACTION') return playerId === state.dealerId;
   if (state.phase === 'PLAYER_RESPONSE') return playerId === state.currentTargetId;
-  if (state.phase === 'SHOWDOWN' || state.phase === 'SETTLEMENT') return playerId === state.dealerId;
+  if (state.phase === 'SETTLEMENT') return playerId === state.dealerId;
   return false;
 }
 
@@ -269,6 +278,8 @@ function PlayerSeat({ state, viewerId, player, displayName, actionFlash, interac
   dimmed: boolean;
 }) {
   const isDealer = player.id === state.dealerId;
+  const isSelf = player.id === viewerId;
+  const drinkTotal = drinkTotalForPlayer(state, player.id);
   const actionable = isActionable(state, player.id);
   const simultaneousPhase = state.phase === 'PAIRING' || state.phase === 'DECLARING';
   const active = actionable && (!simultaneousPhase || player.id === viewerId);
@@ -294,10 +305,12 @@ function PlayerSeat({ state, viewerId, player, displayName, actionFlash, interac
       <div className="seat-heading">
         <div>
           <strong>{displayName ?? playerName(player.id)}</strong>
+          {isSelf && <span className="self-badge">我</span>}
           {isDealer && <span className="role-badge">庄</span>}
         </div>
         {active && <span className="turn-dot">待操作</span>}
       </div>
+      {drinkTotal > 0 && <div className="drink-counter">🍺 {drinkAmountLabel(drinkTotal)}</div>}
       {showStatus && <div className="seat-status">{status}</div>}
       <div className="seat-table-state">
         <div className="seat-badges">
@@ -348,14 +361,14 @@ function compareText(value: -1 | 0 | 1): string {
   return '同级豹';
 }
 
-function ShowdownDetail({ state, result, resolveName = playerName }: {
+function ComparisonDetail({ state, result, resolveName = playerName }: {
   state: RoundState;
   result: RoundResult;
   resolveName?: (playerId: string) => string;
 }) {
   const dealer = state.players[state.dealerId];
   const player = state.players[result.playerId];
-  if (!resultNeedsShowdown(result)) {
+  if (!resultWasCompared(result)) {
     return (
       <div className="showdown-card">
         <div className="showdown-title"><strong>{resolveName(player.id)}</strong><span>无需比牌</span></div>
@@ -454,7 +467,6 @@ export default function App() {
   const [attackReveal, setAttackReveal] = useState<Record<string, number>>({});
   const [counterSide, setCounterSide] = useState<PairSide>('left');
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
-  const [showdownRevealCount, setShowdownRevealCount] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [actionFlash, setActionFlash] = useState<TableActionFlash | null>(null);
   const viewerId = mode === 'online' ? onlineRoom?.selfId ?? '' : localViewerId;
@@ -525,7 +537,6 @@ export default function App() {
     setAttackReveal({});
     setCounterSide('left');
     setCounterReveal(undefined);
-    setShowdownRevealCount(0);
     setErrorMessage(null);
     setActionFlash(null);
   };
@@ -586,7 +597,7 @@ export default function App() {
 
   const nextViewerForRound = (state: RoundState, actorId: string): string | null => {
     if (state.phase === 'ROUND_END') return null;
-    if (state.phase === 'DEALER_ACTION' || state.phase === 'SHOWDOWN' || state.phase === 'SETTLEMENT') {
+    if (state.phase === 'DEALER_ACTION' || state.phase === 'SETTLEMENT') {
       return state.dealerId;
     }
     if (state.phase === 'PLAYER_RESPONSE' && state.currentTargetId) {
@@ -622,7 +633,6 @@ export default function App() {
           return;
         }
         showActionFeedback(action, round);
-        if (action.type === 'SHOWDOWN') setShowdownRevealCount(1);
         setErrorMessage(null);
       });
       return;
@@ -632,10 +642,6 @@ export default function App() {
       const nextRound = dispatchRound(localRound, action);
       setLocalRound(nextRound);
       showActionFeedback(action, round);
-      if (action.type === 'SHOWDOWN') {
-        const showdownCount = nextRound.results.filter(resultNeedsShowdown).length;
-        setShowdownRevealCount(Math.min(1, showdownCount));
-      }
       const nextViewerId = nextViewerForRound(nextRound, action.actorId);
       if (nextViewerId && nextViewerId !== viewerId) {
         requestHandoff(nextViewerId);
@@ -791,6 +797,15 @@ export default function App() {
           </>
         );
       }
+      if (target.declaration === 'attack') {
+        return (
+          <>
+            <div className="action-title">{displayName(target.id)} · 强攻比牌</div>
+            <p className="action-hint">当前只处理这一家。比牌后立即显示输家酒杯，再进入下一家。</p>
+            <button className="danger-action" onClick={() => dispatch({ type: 'DEALER_DECIDE', actorId: 'dealer', decision: 'compare' })}>开始比牌</button>
+          </>
+        );
+      }
       return (
         <>
           <div className="action-title">庄家处理 {displayName(target.id)} · {target.declaration === 'open' ? '开牌' : '密牌'}</div>
@@ -870,30 +885,7 @@ export default function App() {
       );
     }
 
-    if (round.phase === 'SHOWDOWN') {
-      return viewerId === round.dealerId ? (
-        <>
-          <div className="action-title">所有决策完成</div>
-          <p className="action-hint">现在统一翻开庄家牌并完成所有待比牌对局。</p>
-          <button className="confirm-button" onClick={() => dispatch({ type: 'SHOWDOWN', actorId: 'dealer' })}>开始最终 Showdown</button>
-        </>
-      ) : <p className="action-hint">请切换到庄家身份开始最终 Showdown。</p>;
-    }
-
     if (round.phase === 'SETTLEMENT') {
-      const showdownResults = round.results.filter(resultNeedsShowdown);
-      if (viewerId === round.dealerId && showdownRevealCount < showdownResults.length) {
-        const nextResult = showdownResults[showdownRevealCount];
-        return (
-          <>
-            <div className="action-title">Showdown · 逐家翻牌</div>
-            <p className="action-hint">庄家牌已经公开。按顺序翻开待比牌闲家，查看两扑结果后再进入最终结算。</p>
-            <button className="confirm-button" onClick={() => setShowdownRevealCount((value) => value + 1)}>
-              翻开 {displayName(nextResult.playerId)}
-            </button>
-          </>
-        );
-      }
       return viewerId === round.dealerId ? (
         <button className="confirm-button" onClick={() => dispatch({ type: 'COMPLETE_ROUND', actorId: 'dealer' })}>确认结算 · 结束本局</button>
       ) : <p className="action-hint">结算已生成，等待庄家确认结束本局。</p>;
@@ -1020,11 +1012,11 @@ export default function App() {
           <section className="table-toolbar">
             <div className="table-phase">
               <strong>{PHASE_LABEL[round.phase]}</strong>
-              {round.currentTargetId && <span>· {playerName(round.currentTargetId)}</span>}
+              {round.currentTargetId && <span>· {displayName(round.currentTargetId)}</span>}
             </div>
             <div className="current-holder">
-              <span>{mode === 'online' ? '我的身份' : '当前拿手机'}</span>
-              <strong>{displayName(viewerId)}</strong>
+              <span>{mode === 'online' ? '当前玩家' : '当前拿手机'}</span>
+              <strong>{displayName(viewerId)} · 我</strong>
             </div>
           </section>
 
@@ -1065,50 +1057,36 @@ export default function App() {
             })}
           </section>
 
-          {(round.phase === 'SETTLEMENT' || round.phase === 'ROUND_END') && (
+          {round.results.length > 0 && (
             <section className="results-panel">
               <div className="panel-heading">
                 <div>
-                  <span className="eyebrow">Showdown / Settlement</span>
-                  <h2>{round.results.some(resultNeedsShowdown) && showdownRevealCount < round.results.filter(resultNeedsShowdown).length ? '最终翻牌' : '本局结算'}</h2>
+                  <span className="eyebrow">逐家结算 · 酒杯实时累积</span>
+                  <h2>本局酒杯</h2>
                 </div>
               </div>
 
-              {round.players[round.dealerId].hand && round.results.some(resultNeedsShowdown) && (
-                <div className="showdown-dealer">
-                  <span className="eyebrow">庄家已开牌</span>
-                  <FanHand cards={round.players[round.dealerId].cards} compact />
-                  <LockedGrouping player={round.players[round.dealerId]} showSystemRole showValue />
-                </div>
-              )}
-
-              {round.results.some(resultNeedsShowdown) && (
+              {round.results.some(resultWasCompared) && (
                 <div className="showdown-list">
-                  {round.results.filter(resultNeedsShowdown).slice(0, showdownRevealCount).map((result) => (
-                    <ShowdownDetail key={result.playerId} state={round} result={result} resolveName={displayName} />
+                  {round.results.filter(resultWasCompared).map((result) => (
+                    <ComparisonDetail key={result.playerId} state={round} result={result} resolveName={displayName} />
                   ))}
                 </div>
               )}
 
-              {(round.phase === 'ROUND_END' || showdownRevealCount >= round.results.filter(resultNeedsShowdown).length) && (
-                <>
-                  <div className="settlement-list">
-                    {round.results.map((result) => {
-                      const score = result.loserId === null ? 0 : result.loserId === result.playerId ? -result.multiplier : result.multiplier;
-                      return (
-                        <div className="settlement-row" key={`settlement-${result.playerId}`}>
-                          <div>
-                            <strong>{displayName(result.playerId)}</strong>
-                            <span>{result.reason}</span>
-                          </div>
-                          <strong className={score > 0 ? 'positive' : score < 0 ? 'negative' : ''}>{score > 0 ? '+' : ''}{score}</strong>
-                        </div>
-                      );
-                    })}
+              <div className="settlement-list">
+                {round.results.map((result) => (
+                  <div className="settlement-row" key={`settlement-${result.playerId}`}>
+                    <div>
+                      <strong>{displayName(result.playerId)}</strong>
+                      <span>{result.reason}</span>
+                    </div>
+                    <strong className={result.loserId ? 'drink-result' : ''}>
+                      {result.loserId ? `${displayName(result.loserId)} 🍺 ${drinkAmountLabel(result.multiplier)}` : '双方不喝'}
+                    </strong>
                   </div>
-                  <p className="unit-note">以上数值均为“惩罚单位”，不绑定真实饮酒量。</p>
-                </>
-              )}
+                ))}
+              </div>
             </section>
           )}
 
@@ -1116,8 +1094,8 @@ export default function App() {
             {viewer && round.phase !== 'PAIRING' && (
               <div className="player-dock-hand">
                 <div className="dock-player-label">
-                  <strong>{displayName(viewer.id)}</strong>
-                  <span>{statusLabel(round, viewer)}</span>
+                  <strong>我的手牌 · {displayName(viewer.id)}</strong>
+                  <span>{statusLabel(round, viewer)}{drinkTotalForPlayer(round, viewer.id) > 0 ? ` · 🍺 ${drinkAmountLabel(drinkTotalForPlayer(round, viewer.id))}` : ''}</span>
                 </div>
                 {viewer.hand ? <LockedGrouping player={viewer} /> : <FanHand cards={viewer.cards} compact />}
                 {isWaterFish(round, viewer) && <span className="water-fish-badge">水鱼</span>}

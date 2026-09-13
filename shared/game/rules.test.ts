@@ -53,7 +53,7 @@ test('四张牌固定只有三种两两分组方式', () => {
   ]);
 });
 
-test('同点点数牌在花色规则未确认前明确阻塞，不静默猜规则', () => {
+test('同点点数牌在花色比较方式未确认前明确阻塞，不静默猜规则', () => {
   const a = evaluatePair(c('7'), c('6', 'hearts'));
   const b = evaluatePair(c('8'), c('5', 'clubs'));
   assert.throws(() => comparePair(a, b), UnresolvedRuleError);

@@ -97,7 +97,7 @@ export function createGameServer() {
 
 const isEntryPoint = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isEntryPoint) {
-  const port = Number(process.env.PORT || 3001);
+  const port = Number(process.env.WATERFISH_PORT || 3001);
   const { httpServer } = createGameServer();
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Waterfish server listening on http://localhost:${port}`);

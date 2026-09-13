@@ -96,7 +96,7 @@ export function comparePair(
 
   if (!pointTieBreaker) {
     throw new UnresolvedRuleError(
-      '同点点数牌需要比较花色，但当前尚未确认花色大小与具体比较方式。'
+      '同点点数牌需要比较花色；花色顺序已确认，但一扑两张牌具体如何参与花色比较尚未确认。'
     );
   }
 

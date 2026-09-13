@@ -8,13 +8,18 @@ export type ClientRoundState = RoundState & {
 
 const HIDDEN_CARD: Card = { rank: 'A', suit: 'spades' };
 
-function needsShowdown(result: RoundResult): boolean {
+function wasCompared(result: RoundResult): boolean {
   return result.reason.includes('反攻成功')
     || result.reason.includes('反攻失败')
     || result.reason.includes('强攻');
 }
 
 function cardIsPublic(state: RoundState, player: PlayerRoundState, cardIndex: number): boolean {
+  const comparedResult = state.results.find((item) => item.playerId === player.id && wasCompared(item));
+  const dealerHasCompared = state.results.some(wasCompared);
+
+  if (player.id === state.dealerId && dealerHasCompared) return true;
+  if (comparedResult) return true;
   if (player.declaration === 'open') return true;
   if (player.declaration === 'attack' && player.revealCardIndex === cardIndex) return true;
   if (player.counterRevealCardIndex === cardIndex) return true;
@@ -22,7 +27,7 @@ function cardIsPublic(state: RoundState, player: PlayerRoundState, cardIndex: nu
   if (state.phase === 'SETTLEMENT' || state.phase === 'ROUND_END') {
     if (player.id === state.dealerId) return true;
     const result = state.results.find((item) => item.playerId === player.id);
-    return Boolean(result && needsShowdown(result));
+    return Boolean(result && wasCompared(result));
   }
 
   return false;

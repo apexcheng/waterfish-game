@@ -55,7 +55,7 @@ test('所有人拿满四张后才能进入组牌，组牌锁定后不能修改',
   );
 });
 
-test('完整牌局：开牌优先处理，过后反攻进入统一比牌，强攻自动进入统一比牌', () => {
+test('完整牌局：开牌优先处理，并按闲家逐家立即比牌结算', () => {
   let state = dealAndPair();
 
   // 故意先声明强攻，再声明开牌；处理时仍应开牌优先。
@@ -72,11 +72,16 @@ test('完整牌局：开牌优先处理，过后反攻进入统一比牌，强�
   assert.equal(state.phase, 'DEALER_ACTION');
   state = dispatchRound(state, { type: 'DEALER_DECIDE', actorId: 'dealer', decision: 'compare' });
 
-  // p2 为强攻，不需要庄家再选动作；队列结束后统一 Showdown。
-  assert.equal(state.phase, 'SHOWDOWN');
-  assert.equal(state.players.p2.stage, 'pending-showdown');
+  // p1 比完立即记账；随后明确进入 p2 强攻的逐家比牌节点。
+  assert.equal(state.phase, 'DEALER_ACTION');
+  assert.equal(state.currentTargetId, 'p2');
+  assert.equal(state.results.length, 1);
+  assert.deepEqual(
+    state.results.map(({ playerId, loserId, multiplier }) => ({ playerId, loserId, multiplier })),
+    [{ playerId: 'p1', loserId: 'p1', multiplier: 4 }]
+  );
 
-  state = dispatchRound(state, { type: 'SHOWDOWN', actorId: 'dealer' });
+  state = dispatchRound(state, { type: 'DEALER_DECIDE', actorId: 'dealer', decision: 'compare' });
   assert.equal(state.phase, 'SETTLEMENT');
   assert.deepEqual(
     state.results.map(({ playerId, loserId, multiplier }) => ({ playerId, loserId, multiplier })),
@@ -134,7 +139,8 @@ test('开牌被杀后单扑反攻必须记录所选扑中的公开标记牌', ()
   });
   assert.equal(state.players.p1.counterPair, 'big');
   assert.equal(state.players.p1.counterRevealCardIndex, 0);
-  assert.equal(state.phase, 'SHOWDOWN');
+  assert.equal(state.phase, 'SETTLEMENT');
+  assert.equal(state.results.length, 1);
 });
 
 test('庄家水鱼时跳过声明阶段，所有闲家直接进入四倍结算', () => {
