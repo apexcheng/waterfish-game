@@ -1,0 +1,11 @@
+.dealer-deck { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.deal-packet-button { touch-action: none; user-select: none; -webkit-touch-callout: none; cursor: grab; min-height: 48px; border: 2px solid #ede1bd; border-radius: 6px; box-shadow: 2px 2px #253d50, 4px 4px #e2d7b8; background: #264663; padding: 5px 10px; font-weight: 700; }
+.deal-packet-button:active { cursor: grabbing; }
+.dealer-deck select { min-height: 40px; padding: 0 6px; }
+.deal-recipients { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.deal-recipients button { cursor: pointer; min-height: 36px; color: #18281d; background: #e3b65c; border: 0; border-radius: 8px; padding: 4px 7px; }
+.deal-ghost { position: fixed; z-index: 120; pointer-events: none; transform: translate(-50%, -115%); border-radius: 6px; border: 2px solid #ede1bd; color: #fffdf6; background: #264663; padding: 8px; }
+.table-options { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.table-options label { display: inline-flex; align-items: center; gap: 6px; }
+.return-notice { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: #173e32; border-radius: 10px; }
+.return-notice button { min-width: 36px; min-height: 36px; background: transparent; border: 0; }

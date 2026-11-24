@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import type { Card } from '../shared/game/types.js';
@@ -58,4 +61,26 @@ test('动作身份由房间会话决定，不能使用客户端 actorId 冒充',
   rooms.dispatch(player.session, { type: 'PLAYER_RESPOND', actorId: 'dealer', response: 'accept' });
   rooms.dispatch(dealer.session, { type: 'COMPLETE_ROUND', actorId: 'p1' });
   assert.equal(rooms.view(dealer.session.roomId, 'dealer').round?.phase, 'ROUND_END');
+});
+
+test('保存失败不会提前发牌或记账，恢复存储后同一操作可以重试', (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'waterfish-write-'));
+  context.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'rooms');
+  const moved = join(directory, 'unavailable');
+  const rooms = new RoomManager(() => deck, path);
+  const dealer = unwrap(rooms.createRoom('桌', '庄'));
+  unwrap(rooms.joinRoom(dealer.session.roomId, '闲'));
+  rooms.start(dealer.session, true);
+  const before = rooms.view(dealer.session.roomId, 'dealer');
+  const deal = { type: 'DEAL', actorId: 'dealer', targetId: 'p1', count: 1 } as const;
+  renameSync(path, moved);
+  assert.throws(() => rooms.dispatch(dealer.session, deal), /保存失败/);
+  assert.deepEqual(rooms.view(dealer.session.roomId, 'dealer'), before);
+  renameSync(moved, path);
+  rooms.dispatch(dealer.session, deal);
+  const restored = new RoomManager(() => deck, path);
+  const view = unwrap(restored.resume(dealer.session)).room;
+  assert.equal(view.round?.players.p1.cards.length, 1);
+  assert.equal(view.history[0].events.filter((event) => event.count === 1).length, 1);
 });

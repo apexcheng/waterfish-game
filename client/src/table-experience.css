@@ -1,0 +1,163 @@
+.game-table.experience-table {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  align-content: space-around;
+  gap: 8px 16px;
+  height: auto;
+  min-height: min(54vh, 440px);
+  padding: 24px clamp(16px, 4vw, 54px);
+  isolation: isolate;
+}
+
+.experience-table.table-for-2 { grid-template-areas: 'north north' 'middle middle' 'self self'; }
+.experience-table.table-for-3 { grid-template-areas: 'northwest northeast' 'middle middle' 'self self'; }
+.experience-table.table-for-4 { grid-template-areas: 'north north' 'west east' 'middle middle' 'self self'; }
+.experience-table.table-for-5 { grid-template-areas: 'northwest northeast' 'west east' 'middle middle' 'self self'; }
+
+.seat-position {
+  width: min(100%, 250px);
+  min-width: 0;
+  justify-self: center;
+  z-index: 1;
+}
+
+.game-table.experience-table .seat-position > .player-seat {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.experience-table .role-badge {
+  background: #f1d496;
+  color: #332710;
+  border-radius: 3px;
+  box-shadow: 0 2px 0 #9b7441;
+}
+
+.turn-path {
+  position: absolute;
+  height: 4px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, transparent, #e6bf6f 35%, #fae4a6 78%, transparent);
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.deal-stack, .flying-card {
+  position: absolute;
+  width: 21px;
+  height: 30px;
+  margin: -15px 0 0 -10px;
+  pointer-events: none;
+  border: 2px solid #e1d5ae;
+  border-radius: 4px;
+  background: repeating-linear-gradient(35deg, #294b6d 0 3px, #355b7f 3px 4px);
+  z-index: 4;
+}
+
+.deal-stack { box-shadow: 1px 2px #bcaf8c, 2px 4px #8d815e; transform: rotate(-7deg); }
+.flying-card { animation: seat-deal 290ms cubic-bezier(.18,.68,.32,1) both; }
+@keyframes seat-deal {
+  0% { transform: scale(.8) rotate(-8deg); opacity: 0; }
+  10% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) rotate(7deg); opacity: 0; }
+}
+
+.seat-position[data-inflight~='0'] .seat-cards > :nth-child(1),
+.seat-position[data-inflight~='1'] .seat-cards > :nth-child(2),
+.seat-position[data-inflight~='2'] .seat-cards > :nth-child(3),
+.seat-position[data-inflight~='3'] .seat-cards > :nth-child(4) { visibility: hidden; }
+
+.experience-table[data-dealing] + .pairing-dock :is(.pairing-hand, .pairing-instruction, .confirm-button) { visibility: hidden; }
+.experience-table:not([data-dealing]) + .pairing-dock .pairing-hand { animation: hand-arrive 230ms ease-out; }
+@keyframes hand-arrive {
+  from { opacity: 0; transform: translateY(9px) scaleX(.85); }
+  to { opacity: 1; transform: none; }
+}
+
+.center-showdown {
+  grid-area: middle;
+  justify-self: center;
+  z-index: 2;
+  width: min(100%, 340px);
+  padding: 8px 12px;
+  border: 1px solid rgba(250,220,155,.26);
+  border-radius: 12px;
+  background: #0c3027;
+  text-align: center;
+  font-size: 13px;
+}
+.duel-names { display: flex; justify-content: space-around; gap: 18px; }
+.duel-names strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.duel-row { display: grid; grid-template-columns: 1fr 2.5em 1fr; align-items: center; gap: 4px; margin-top: 6px; }
+.duel-row > span { color: #e8cc8f; font-size: 11px; }
+.duel-cards { display: flex; justify-content: center; gap: 3px; perspective: 400px; }
+.duel-cards .playing-card { animation: reveal-duel 350ms ease-out both; }
+.duel-cards > :nth-child(2) { animation-delay: 65ms; }
+.duel-row + .duel-row .playing-card { animation-delay: 150ms; }
+@keyframes reveal-duel {
+  from { transform: rotateY(84deg) translateY(4px); opacity: .15; }
+  to { transform: none; opacity: 1; }
+}
+.center-showdown p { margin: 7px 0 0; color: #f8dda0; overflow-wrap: anywhere; }
+
+dialog.peek-dialog {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: #f5f3ea;
+  background: #071b16;
+}
+dialog.peek-dialog::backdrop { background: #071b16; }
+.handoff-card .peek-hand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px 8px;
+  color: inherit;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.peek-card {
+  display: block;
+  transform-origin: bottom center;
+  transform: rotate(calc((var(--n) - 1.5) * 8deg));
+}
+.peek-card + .peek-card { margin-left: -8px; }
+.peek-card .playing-card { display: grid; width: clamp(44px, 15vw, 66px); }
+.peek-hand[aria-pressed='true'] .playing-card {
+  transform-origin: left bottom;
+  animation: peek-corner 160ms ease-out;
+}
+@keyframes peek-corner {
+  from { transform: perspective(180px) rotateX(23deg) rotateY(-28deg); }
+  to { transform: none; }
+}
+.peek-hand:focus-visible { outline: 2px solid #ebca80; outline-offset: 3px; }
+.peek-private-description { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (max-width: 760px) {
+  .game-table.experience-table {
+    min-height: 0;
+    border-radius: 22% / 8%;
+    gap: 4px 8px;
+    padding: 14px 10px;
+  }
+  .seat-position { max-width: 185px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .peek-hand[aria-pressed='true'] .playing-card,
+  .duel-cards .playing-card,
+  .experience-table:not([data-dealing]) + .pairing-dock .pairing-hand { animation: none; }
+  .flying-card { animation-duration: 1ms; animation-delay: 0ms !important; }
+}

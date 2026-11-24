@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 
 import {
@@ -15,11 +15,19 @@ import {
   type RoundState,
 } from '../../shared/game/state-machine';
 import { createRoundView, type ClientRoundState } from '../../shared/game/view';
+import { beginTableRound, recordTableAction, type TableEvent, type TableHistory } from '../../shared/game/table-history';
+import { DealerDeck } from './DealerDeck';
+import { TableExperience, HandoffPeek } from './TableExperience';
+import { RoomInvite, SeatCoaster, SeatReactions, TableSlip } from './TableExtras';
+import { unlockTableSound } from './table-sound';
+import { invitedRoom, savedSession, rememberSession, forgetSession, catchupText } from './room-session';
 import type {
   ClientToServerEvents,
   RoomReply,
   RoomSession,
   RoomView,
+  RoomReaction,
+  ReactionKind,
   ServerToClientEvents,
 } from '../../shared/room/protocol';
 import type { Card, Grouping, PairEvaluation, Rank, Suit } from '../../shared/game/types';
@@ -28,7 +36,6 @@ const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io(
   import.meta.env.VITE_SERVER_URL || undefined,
   { autoConnect: false }
 );
-const SESSION_KEY = 'waterfish-room-session';
 
 const SUITS: readonly Suit[] = ['spades', 'hearts', 'clubs', 'diamonds'];
 const RANKS: readonly Rank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -37,6 +44,12 @@ const SUIT_SYMBOL: Record<Suit, string> = {
   hearts: '♥',
   clubs: '♣',
   diamonds: '♦',
+};
+const SUIT_NAME: Record<Suit, string> = {
+  spades: '黑桃',
+  hearts: '红桃',
+  clubs: '梅花',
+  diamonds: '方块',
 };
 const PHASE_LABEL: Record<RoundState['phase'], string> = {
   DEALING: '发牌',
@@ -102,12 +115,6 @@ function pairRoleForSide(player: PlayerRoundState, side: PairSide): 'big' | 'sma
   if (!player.hand) throw new Error('玩家尚未锁定组牌。');
   const pair = player.hand.pairs[side === 'left' ? 0 : 1];
   return samePair(pair, player.hand.bigPair) ? 'big' : 'small';
-}
-
-function sideForPairRole(player: PlayerRoundState, pair: 'big' | 'small'): PairSide {
-  if (!player.hand) throw new Error('玩家尚未锁定组牌。');
-  const selectedPair = pair === 'big' ? player.hand.bigPair : player.hand.smallPair;
-  return samePair(player.hand.pairs[0], selectedPair) ? 'left' : 'right';
 }
 
 function cardIndexesForSide(player: PlayerRoundState, side: PairSide): number[] {
@@ -224,12 +231,105 @@ function FanHand({ cards, compact = false }: { cards: Card[]; compact?: boolean 
   );
 }
 
-function PairSummary({ title, pair, showValue = true }: { title: string; pair: PairEvaluation; showValue?: boolean }) {
+function PairingHand({ cards, selectedPosition, onSelect, onSwap }: {
+  cards: Card[];
+  selectedPosition?: number;
+  onSelect: (position: number) => void;
+  onSwap: (from: number, to: number) => void;
+}) {
+  type CardPointerEvent = PointerEvent<HTMLButtonElement>;
+  const pointer = useRef<{ id: number; from: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const [drag, setDrag] = useState<{ from: number; x: number; y: number; target?: number } | null>(null);
+
+  function dropPosition(event: CardPointerEvent): number | undefined {
+    const source = event.currentTarget;
+    const hits = source.ownerDocument.elementsFromPoint(event.clientX, event.clientY);
+    for (const hit of hits) {
+      const button = hit.closest<HTMLButtonElement>('button[data-pairing-position]');
+      if (button && button !== source && button.parentElement === source.parentElement) {
+        return Number(button.dataset.pairingPosition);
+      }
+    }
+    return undefined;
+  }
+
+  function startPointer(event: CardPointerEvent, from: number) {
+    if (!event.isPrimary || event.button !== 0 || pointer.current) return;
+    suppressClick.current = false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointer.current = { id: event.pointerId, from, startX: event.clientX, startY: event.clientY, moved: false };
+  }
+
+  function movePointer(event: CardPointerEvent) {
+    const active = pointer.current;
+    if (!active || active.id !== event.pointerId) return;
+    const x = event.clientX - active.startX;
+    const y = event.clientY - active.startY;
+    if (!active.moved && Math.hypot(x, y) < 6) return;
+    active.moved = true;
+    suppressClick.current = true;
+    setDrag({ from: active.from, x, y, target: dropPosition(event) });
+  }
+
+  function finishPointer(event: CardPointerEvent, commit: boolean) {
+    const active = pointer.current;
+    if (!active || active.id !== event.pointerId) return;
+    pointer.current = null;
+    setDrag(null);
+    if (commit && active.moved) {
+      const target = dropPosition(event);
+      if (target !== undefined) onSwap(active.from, target);
+    }
+  }
+
+  return (
+    <>
+      <p className="pairing-instruction" id="pairing-instruction">按住牌拖动换位</p>
+      <div
+        className="fanned-hand pairing-hand"
+        role="group"
+        aria-label="组牌，也可以依次选择两张牌交换位置"
+        aria-describedby="pairing-instruction"
+      >
+        {cards.map((card, position) => {
+          const isDragging = drag?.from === position;
+          return (
+            <button
+              key={`${card.suit}-${card.rank}`}
+              type="button"
+              data-pairing-position={position}
+              data-dragging={isDragging ? '' : undefined}
+              data-drop-target={drag?.target === position ? '' : undefined}
+              style={isDragging ? { '--drag-x': `${drag.x}px`, '--drag-y': `${drag.y}px` } as CSSProperties : undefined}
+              onPointerDown={(event) => startPointer(event, position)}
+              onPointerMove={movePointer}
+              onPointerUp={(event) => finishPointer(event, true)}
+              onPointerCancel={(event) => finishPointer(event, false)}
+              onLostPointerCapture={(event) => finishPointer(event, false)}
+              onContextMenu={(event) => event.preventDefault()}
+              onClick={(event) => {
+                if (event.detail > 0 && (suppressClick.current || pointer.current)) return;
+                onSelect(position);
+              }}
+              aria-label={`第${position < 2 ? 1 : 2}组，${SUIT_NAME[card.suit]}${card.rank}`}
+              aria-pressed={selectedPosition === position}
+            >
+              <CardView card={card} />
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function PairSummary({ title, pair }: { title: string; pair: PairEvaluation }) {
   return (
     <div className="pair-summary">
       <div className="pair-summary-title">
         <strong>{title}</strong>
-        <span>{showValue ? pairLabel(pair) : pair.type === 'leopard' ? '豹' : ''}</span>
+        <span>{pairLabel(pair)}</span>
       </div>
       <div className="mini-cards">
         {pair.cards.map((card, index) => <CardView key={`${card.suit}-${card.rank}-${index}`} card={card} compact />)}
@@ -238,54 +338,37 @@ function PairSummary({ title, pair, showValue = true }: { title: string; pair: P
   );
 }
 
-function LockedGrouping({
-  player,
-  showSystemRole = false,
-  showValue = false,
-}: {
-  player: PlayerRoundState;
-  showSystemRole?: boolean;
-  showValue?: boolean;
-}) {
+function LockedGrouping({ player }: { player: PlayerRoundState }) {
   if (!player.hand) return null;
-  const leftRole = pairRoleForSide(player, 'left');
-  const rightRole = pairRoleForSide(player, 'right');
-  const roleLabel = (role: 'big' | 'small') => role === 'big' ? '大扑' : '小扑';
 
   return (
-    <div className="locked-pairs">
-      <PairSummary
-        title={`左扑${showSystemRole ? `（系统判定：${roleLabel(leftRole)}）` : ''}`}
-        pair={player.hand.pairs[0]}
-        showValue={showValue}
-      />
-      <PairSummary
-        title={`右扑${showSystemRole ? `（系统判定：${roleLabel(rightRole)}）` : ''}`}
-        pair={player.hand.pairs[1]}
-        showValue={showValue}
-      />
+    <div className="fanned-hand locked-hand" role="group" aria-label="已组好的手牌">
+      {player.hand.pairs.flatMap((pair, pairIndex) => pair.cards.map((card) => (
+        <div key={`${card.suit}-${card.rank}`} role="img" aria-label={`第${pairIndex + 1}组，${SUIT_NAME[card.suit]}${card.rank}`}>
+          <CardView card={card} compact />
+        </div>
+      )))}
     </div>
   );
 }
 
-function PlayerSeat({ state, viewerId, player, displayName, actionFlash, interactionSeat, dimmed }: {
+function PlayerSeat({ state, viewerId, player, seatName, coaster, deck, actionFlash, interactionSeat, dimmed }: {
   state: RoundState | ClientRoundState;
   viewerId: string;
   player: PlayerRoundState;
-  displayName?: string;
+  seatName: ReactNode;
+  coaster: ReactNode;
+  deck?: ReactNode;
   actionFlash: TableActionFlash | null;
   interactionSeat: boolean;
   dimmed: boolean;
 }) {
   const isDealer = player.id === state.dealerId;
   const isSelf = player.id === viewerId;
-  const drinkTotal = drinkTotalForPlayer(state, player.id);
   const actionable = isActionable(state, player.id);
   const simultaneousPhase = state.phase === 'PAIRING' || state.phase === 'DECLARING';
   const active = actionable && (!simultaneousPhase || player.id === viewerId);
   const isTarget = state.currentTargetId === player.id;
-  const status = statusLabel(state, player);
-  const showStatus = active;
   const declarationBadge = player.declaration === 'open'
     ? '开'
     : player.declaration === 'closed'
@@ -304,14 +387,14 @@ function PlayerSeat({ state, viewerId, player, displayName, actionFlash, interac
       )}
       <div className="seat-heading">
         <div>
-          <strong>{displayName ?? playerName(player.id)}</strong>
+          {seatName}
           {isSelf && <span className="self-badge">我</span>}
           {isDealer && <span className="role-badge">庄</span>}
         </div>
         {active && <span className="turn-dot">待操作</span>}
       </div>
-      {drinkTotal > 0 && <div className="drink-counter">🍺 {drinkAmountLabel(drinkTotal)}</div>}
-      {showStatus && <div className="seat-status">{status}</div>}
+      {coaster}
+      {deck}
       <div className="seat-table-state">
         <div className="seat-badges">
           {isWaterFish(state, player) && <span className="seat-state-badge water">水鱼</span>}
@@ -339,7 +422,7 @@ function PlayerSeat({ state, viewerId, player, displayName, actionFlash, interac
           <div className="seat-cards">
             {player.cards.map((card, index) => (
               <CardView
-                key={`${card.suit}-${card.rank}`}
+                key={index}
                 card={card}
                 hidden={!shouldRevealCard(state, viewerId, player, index)}
                 compact
@@ -382,25 +465,23 @@ function ComparisonDetail({ state, result, resolveName = playerName }: {
     if (player.counterPair) {
       const playerPair = player.counterPair === 'big' ? player.hand.bigPair : player.hand.smallPair;
       const dealerPair = player.counterPair === 'big' ? dealer.hand.bigPair : dealer.hand.smallPair;
-      const playerSide = sideForPairRole(player, player.counterPair);
-      const dealerSide = sideForPairRole(dealer, player.counterPair);
       const pairRole = player.counterPair === 'big' ? '大扑' : '小扑';
       const comparison = comparePair(playerPair, dealerPair);
       return (
         <div className="showdown-card">
           <div className="showdown-title">
             <strong>{resolveName(player.id)}</strong>
-            <span>单扑反攻 · {playerSide === 'left' ? '左扑' : '右扑'}</span>
+            <span>单扑反攻 · {pairRole}</span>
           </div>
           <div className="compare-row">
             <span>闲家</span>
-            <PairSummary title={`${playerSide === 'left' ? '左扑' : '右扑'}（${pairRole}）`} pair={playerPair} />
+            <PairSummary title={resolveName(player.id)} pair={playerPair} />
           </div>
           <div className="compare-row">
             <span>庄家</span>
-            <PairSummary title={`${dealerSide === 'left' ? '左扑' : '右扑'}（${pairRole}）`} pair={dealerPair} />
+            <PairSummary title={resolveName(dealer.id)} pair={dealerPair} />
           </div>
-          <div className="comparison-result">系统实际比较：{pairRole} vs {pairRole} · {compareText(comparison)} · 不触发扁担庄家</div>
+          <div className="comparison-result">{compareText(comparison)}</div>
         </div>
       );
     }
@@ -417,24 +498,18 @@ function ComparisonDetail({ state, result, resolveName = playerName }: {
         </div>
         <div className="showdown-side-grid">
           <div className="showdown-side-column">
-            <span className="comparison-label">左扑</span>
-            <PairSummary title={`闲家左扑（${pairRoleForSide(player, 'left') === 'big' ? '大扑' : '小扑'}）`} pair={player.hand.pairs[0]} />
-            <PairSummary title={`庄家左扑（${pairRoleForSide(dealer, 'left') === 'big' ? '大扑' : '小扑'}）`} pair={dealer.hand.pairs[0]} />
+            <span className="comparison-label">大扑 · {compareText(big)}</span>
+            <PairSummary title={resolveName(player.id)} pair={player.hand.bigPair} />
+            <PairSummary title={resolveName(dealer.id)} pair={dealer.hand.bigPair} />
           </div>
           <div className="showdown-side-column">
-            <span className="comparison-label">右扑</span>
-            <PairSummary title={`闲家右扑（${pairRoleForSide(player, 'right') === 'big' ? '大扑' : '小扑'}）`} pair={player.hand.pairs[1]} />
-            <PairSummary title={`庄家右扑（${pairRoleForSide(dealer, 'right') === 'big' ? '大扑' : '小扑'}）`} pair={dealer.hand.pairs[1]} />
+            <span className="comparison-label">小扑 · {compareText(small)}</span>
+            <PairSummary title={resolveName(player.id)} pair={player.hand.smallPair} />
+            <PairSummary title={resolveName(dealer.id)} pair={dealer.hand.smallPair} />
           </div>
         </div>
-        <div className="system-comparison">
-          <div><span>系统实际比较 · 大扑 vs 大扑</span><strong>{compareText(big)}</strong></div>
-          <div><span>系统实际比较 · 小扑 vs 小扑</span><strong>{compareText(small)}</strong></div>
-        </div>
-        <div className="comparison-result">
-          {shoulderDealer ? '触发扁担庄家' : '未触发扁担庄家'}
-          {player.hand.isWaterFish || dealer.hand.isWaterFish ? ' · 水鱼特殊结算' : ''}
-        </div>
+        {shoulderDealer && <div className="comparison-result">扁担庄家</div>}
+        {(player.hand.isWaterFish || dealer.hand.isWaterFish) && <div className="comparison-result">水鱼特殊结算</div>}
       </div>
     );
   } catch (error) {
@@ -451,21 +526,32 @@ function ComparisonDetail({ state, result, resolveName = playerName }: {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<'menu' | 'local' | 'online'>('menu');
+  const [invite] = useState(invitedRoom);
+  const [initialSession] = useState(() => savedSession(invite || undefined));
+  const session = useRef<RoomSession | null>(initialSession);
+  const [mode, setMode] = useState<'menu' | 'local' | 'online'>(invite || initialSession ? 'online' : 'menu');
   const [playerCount, setPlayerCount] = useState(2);
   const [localRound, setLocalRound] = useState<RoundState | null>(null);
   const [localViewerId, setLocalViewerId] = useState('dealer');
   const [onlineRoom, setOnlineRoom] = useState<RoomView | null>(null);
   const [connectionState, setConnectionState] = useState<'offline' | 'connecting' | 'connected'>('offline');
-  const [roomIntent, setRoomIntent] = useState<'create' | 'join'>('create');
+  const [roomIntent, setRoomIntent] = useState<'create' | 'join'>(invite ? 'join' : 'create');
   const [roomName, setRoomName] = useState('周末水鱼局');
   const [playerNameInput, setPlayerNameInput] = useState('');
-  const [roomCode, setRoomCode] = useState('');
+  const [roomCode, setRoomCode] = useState(invite);
+  const [manualDeal, setManualDeal] = useState(false);
+  const [sound, setSound] = useState(false);
+  const [localHistory, setLocalHistory] = useState<TableHistory>([]);
+  const [returnNotice, setReturnNotice] = useState('');
+  const [lanOrigin, setLanOrigin] = useState<string>();
+  const [freshDeal, setFreshDeal] = useState(false);
+  const [reactions, setReactions] = useState<Record<string, RoomReaction & { sequence: number }>>({});
+  const reactionSequence = useRef(0);
+  const currentRoom = useRef<RoomView | null>(null);
   const [pairingOrder, setPairingOrder] = useState<Record<string, number[]>>({});
   const [pairingSelectedIndex, setPairingSelectedIndex] = useState<number | undefined>();
   const [handoffTargetId, setHandoffTargetId] = useState<string | null>(null);
   const [attackReveal, setAttackReveal] = useState<Record<string, number>>({});
-  const [counterSide, setCounterSide] = useState<PairSide>('left');
   const [counterReveal, setCounterReveal] = useState<number | undefined>();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [actionFlash, setActionFlash] = useState<TableActionFlash | null>(null);
@@ -473,39 +559,89 @@ export default function App() {
   const round = mode === 'online'
     ? onlineRoom?.round ?? null
     : localRound ? createRoundView(localRound, localViewerId) : null;
+  const history = mode === 'online' ? onlineRoom?.history ?? [] : localHistory;
+  const players = mode === 'online' ? onlineRoom?.players ?? []
+    : [...new Set(localHistory.flatMap((item) => item.playerIds))].map((id) => ({ id, name: playerName(id) }));
+
+  function receiveReaction(reaction: RoomReaction) {
+    const latest = { ...reaction, sequence: ++reactionSequence.current };
+    setReactions((value) => ({ ...value, [reaction.playerId]: latest }));
+  }
+
+  useEffect(() => {
+    if (mode !== 'online' || !import.meta.env.DEV || !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) return;
+    const controller = new AbortController();
+    fetch('/__waterfish/invite-origin', { signal: controller.signal }).then((r) => r.json())
+      .then((data) => setLanOrigin(data.origin)).catch(() => {});
+    return () => controller.abort();
+  }, [mode]);
 
   useEffect(() => {
     if (mode !== 'online') return undefined;
+    let awayFrom: RoomView | null = null;
+    let resuming = false;
 
     const onRoomUpdate = (room: RoomView) => {
+      const previous = currentRoom.current;
+      if (previous?.id !== room.id || previous.history.length !== room.history.length) {
+        setFreshDeal(!resuming && !document.hidden && previous?.id === room.id);
+        resetRoundUi();
+        setReactions({});
+      } else if (!resuming && !document.hidden) {
+        const events = room.history.at(-1)?.events;
+        if (events && events.length > (previous.history.at(-1)?.events.length ?? 0)) showActionFeedback(events.at(-1));
+      }
+      currentRoom.current = room;
       setOnlineRoom(room);
       setErrorMessage(null);
     };
+    const onVisibility = () => {
+      if (document.hidden) {
+        awayFrom = currentRoom.current;
+      } else if (awayFrom && currentRoom.current) {
+        setReturnNotice(catchupText(currentRoom.current, awayFrom));
+        awayFrom = null;
+      }
+    };
+    const onReaction = (value: RoomReaction) => {
+      if (currentRoom.current?.id === value.roomId && !document.hidden) receiveReaction(value);
+    };
     const onRoomError = (message: string) => setErrorMessage(message);
-    const onDisconnect = () => setConnectionState('connecting');
+    const onDisconnect = () => { awayFrom ??= currentRoom.current; setConnectionState('connecting'); };
     const onConnectError = () => {
       setConnectionState('offline');
       setErrorMessage('无法连接牌局服务，请确认服务端已经启动。');
     };
     const onConnect = () => {
-      setConnectionState('connected');
-      const saved = window.localStorage.getItem(SESSION_KEY);
-      if (!saved || onlineRoom) return;
-      try {
-        const session = JSON.parse(saved) as RoomSession;
-        socket.emit('room:resume', session, (result) => {
-          if (result.ok) {
-            setOnlineRoom(result.room);
-          } else {
-            window.localStorage.removeItem(SESSION_KEY);
-          }
-        });
-      } catch {
-        window.localStorage.removeItem(SESSION_KEY);
+      const saved = session.current;
+      if (!saved) {
+        setConnectionState('connected');
+        return;
       }
+      resuming = true;
+      setFreshDeal(false);
+      socket.emit('room:resume', saved, (result) => {
+        setConnectionState('connected');
+        if (result.ok) {
+          onRoomUpdate(result.room);
+          setReturnNotice(catchupText(result.room, awayFrom));
+          awayFrom = null;
+        } else {
+          if (result.code === 'invalid-session') {
+            forgetSession(saved.roomId);
+            session.current = null;
+            currentRoom.current = null;
+            setOnlineRoom(null);
+          }
+          setErrorMessage(result.error);
+        }
+        resuming = false;
+      });
     };
 
     socket.on('room:update', onRoomUpdate);
+    socket.on('room:reaction', onReaction);
+    document.addEventListener('visibilitychange', onVisibility);
     socket.on('room:error', onRoomError);
     socket.on('disconnect', onDisconnect);
     socket.on('connect_error', onConnectError);
@@ -515,6 +651,8 @@ export default function App() {
 
     return () => {
       socket.off('room:update', onRoomUpdate);
+      socket.off('room:reaction', onReaction);
+      document.removeEventListener('visibilitychange', onVisibility);
       socket.off('room:error', onRoomError);
       socket.off('disconnect', onDisconnect);
       socket.off('connect_error', onConnectError);
@@ -535,7 +673,6 @@ export default function App() {
     setPairingSelectedIndex(undefined);
     setHandoffTargetId(null);
     setAttackReveal({});
-    setCounterSide('left');
     setCounterReveal(undefined);
     setErrorMessage(null);
     setActionFlash(null);
@@ -546,8 +683,16 @@ export default function App() {
       setErrorMessage(result.error);
       return;
     }
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify(result.session));
+    session.current = result.session;
+    rememberSession(result.session);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('room') && url.searchParams.get('room') !== result.room.id) {
+      url.searchParams.set('room', result.room.id);
+      window.history.replaceState(null, '', url);
+    }
+    currentRoom.current = result.room;
     setOnlineRoom(result.room);
+    setReturnNotice('');
     resetRoundUi();
   };
 
@@ -560,13 +705,23 @@ export default function App() {
     if (roomIntent === 'create') {
       socket.emit('room:create', { roomName, playerName: playerNameInput }, acceptRoomReply);
     } else {
-      socket.emit('room:join', { roomId: roomCode, playerName: playerNameInput }, acceptRoomReply);
+      const saved = savedSession(roomCode.trim().toUpperCase());
+      if (saved) {
+        socket.emit('room:resume', saved, (result) => {
+          if (!result.ok && result.code === 'invalid-session') forgetSession(saved.roomId);
+          acceptRoomReply(result);
+          if (result.ok) setReturnNotice(catchupText(result.room, null));
+        });
+      } else {
+        socket.emit('room:join', { roomId: roomCode, playerName: playerNameInput }, acceptRoomReply);
+      }
     }
   };
 
   const startRound = () => {
     if (mode === 'online') {
-      socket.emit('room:start', (result) => {
+      if (connectionState !== 'connected') return;
+      socket.emit(manualDeal ? 'room:start-manual' : 'room:start', (result) => {
         if (!result.ok) setErrorMessage(result.error);
         else resetRoundUi();
       });
@@ -574,7 +729,7 @@ export default function App() {
     }
     const ids = Array.from({ length: playerCount }, (_, index) => `p${index + 1}`);
     let nextRound = createRound({ dealerId: 'dealer', playerIds: ids, deck: createDeck(), closedMultiplier: 2 });
-    for (const id of nextRound.playerOrder) {
+    for (const id of manualDeal ? [] : nextRound.playerOrder) {
       nextRound = dispatchRound(nextRound, {
         type: 'DEAL',
         actorId: 'dealer',
@@ -582,18 +737,22 @@ export default function App() {
         count: 4,
       });
     }
+    setLocalHistory((prior) => beginTableRound(prior, nextRound));
+    setFreshDeal(true);
+    setReactions({});
     setLocalRound(nextRound);
     setLocalViewerId('dealer');
     resetRoundUi();
   };
 
-  const showActionFlash = (playerId: string, label: string) => {
+  function showActionFeedback(event?: TableEvent) {
+    if (!event || event.count || ['开局', '结束本局', '摆好了'].includes(event.label)) return;
     setActionFlash((current) => ({
-      playerId,
-      label,
+      playerId: event.actorId,
+      label: event.label,
       sequence: (current?.sequence ?? 0) + 1,
     }));
-  };
+  }
 
   const nextViewerForRound = (state: RoundState, actorId: string): string | null => {
     if (state.phase === 'ROUND_END') return null;
@@ -615,6 +774,8 @@ export default function App() {
     if (targetId === viewerId) return;
     setPairingSelectedIndex(undefined);
     setCounterReveal(undefined);
+    setFreshDeal(false);
+    setReactions({});
     setHandoffTargetId(targetId);
   };
 
@@ -627,12 +788,15 @@ export default function App() {
   const dispatch = (action: RoundAction) => {
     if (!round) return;
     if (mode === 'online') {
+      if (connectionState !== 'connected') {
+        setErrorMessage('正在重新入座，请连接后再操作。');
+        return;
+      }
       socket.emit('room:action', action, (result) => {
         if (!result.ok) {
           setErrorMessage(result.error);
           return;
         }
-        showActionFeedback(action, round);
         setErrorMessage(null);
       });
       return;
@@ -640,9 +804,11 @@ export default function App() {
     if (!localRound) return;
     try {
       const nextRound = dispatchRound(localRound, action);
+      const nextHistory = recordTableAction(localHistory, localRound, action, nextRound);
+      setLocalHistory(nextHistory);
       setLocalRound(nextRound);
-      showActionFeedback(action, round);
-      const nextViewerId = nextViewerForRound(nextRound, action.actorId);
+      showActionFeedback(nextHistory.at(-1)?.events.at(-1));
+      const nextViewerId = action.type === 'DEAL' ? nextRound.dealerId : nextViewerForRound(nextRound, action.actorId);
       if (nextViewerId && nextViewerId !== viewerId) {
         requestHandoff(nextViewerId);
       }
@@ -652,43 +818,39 @@ export default function App() {
     }
   };
 
-  function showActionFeedback(action: RoundAction, state: RoundState | ClientRoundState) {
-    if (action.type === 'DECLARE') {
-      showActionFlash(
-        action.actorId,
-        action.declaration === 'open' ? '开牌' : action.declaration === 'closed' ? '密牌' : '强攻'
-      );
-    } else if (action.type === 'DEALER_DECIDE') {
-      const target = state.currentTargetId ? state.players[state.currentTargetId] : undefined;
-      const label = action.decision === 'pass'
-        ? '过'
-        : action.decision === 'kill'
-          ? '杀'
-          : action.decision === 'compare'
-            ? '比牌'
-            : target?.stage === 'waiting-counter-dealer'
-              ? '认罚'
-              : '认输';
-      showActionFlash(action.actorId, label);
-    } else if (action.type === 'PLAYER_RESPOND') {
-      const target = state.players[action.actorId];
-      const label = action.response === 'counter'
-        ? '反攻'
-        : target?.dealerAction === 'pass'
-          ? '同意过'
-          : '同意';
-      showActionFlash(action.actorId, label);
-    }
-  }
-
   const viewer = round?.players[viewerId];
-  const displayName = (playerId: string) => onlineRoom?.players.find((player) => player.id === playerId)?.name
-    ?? playerName(playerId);
+  const displayName = (playerId: string) => players.find((player) => player.id === playerId)?.name ?? playerName(playerId);
+  const sendReaction = (kind: ReactionKind) => {
+    if (mode === 'local') {
+      receiveReaction({ roomId: 'local', playerId: viewerId, kind });
+    } else if (socket.connected && connectionState === 'connected') {
+      socket.emit('room:reaction', kind, (reply) => { if (!reply.ok) setErrorMessage(reply.error); });
+    }
+  };
+  const dealChoice = <label>发牌方式
+    <select value={manualDeal ? 'manual' : 'auto'} onChange={(e) => setManualDeal(e.target.value === 'manual')}>
+      <option value="auto">自动发牌</option><option value="manual">庄家亲自发</option>
+    </select>
+  </label>;
+  const soundToggle = <button type="button" className="secondary-button" aria-pressed={sound} onClick={() => {
+    if (!sound) unlockTableSound();
+    setSound(!sound);
+  }}>{sound ? '音效开' : '音效关'}</button>;
+  const slip = <TableSlip roomName={mode === 'online' ? onlineRoom?.name ?? '水鱼牌桌' : '单机水鱼局'} history={history} players={players} />;
+  const roundActorId = round?.phase === 'PLAYER_RESPONSE' ? round.currentTargetId
+    : round?.phase === 'DEALER_ACTION' || round?.phase === 'SETTLEMENT' ? round.dealerId : undefined;
+  const roundError = errorMessage && (
+    <div className="error-banner" role="alert">
+      <strong>{errorMessage.includes('花色') ? '该牌局需要补充花色规则' : '当前操作无法执行'}</strong>
+      <span>{errorMessage}</span>
+    </div>
+  );
 
   const renderActionPanel = () => {
     if (!round || !viewer) return null;
 
-    if (round.phase === 'DEALING') return <p className="action-hint">系统正在自动发牌。</p>;
+    if (round.phase === 'DEALING') return <p className="action-hint">{viewerId === round.dealerId
+      ? '把牌堆拖向收牌人的座位，也可以点牌堆选人。' : '等待庄家发牌。'}</p>;
 
     if (round.phase === 'PAIRING') {
       if (viewer.hand) return <p className="action-hint">你已确认组牌。{mode === 'online' ? '等待其他玩家完成。' : '切换到尚未组牌的玩家继续。'}</p>;
@@ -698,6 +860,14 @@ export default function App() {
       const leftPreview = evaluatePair(viewer.cards[order[0]], viewer.cards[order[1]]);
       const rightPreview = evaluatePair(viewer.cards[order[2]], viewer.cards[order[3]]);
       const isWaterFish = leftPreview?.type === 'leopard' && rightPreview?.type === 'leopard';
+      const swapPositions = (from: number, to: number) => {
+        setPairingOrder((value) => {
+          const next = [...(value[viewer.id] ?? [0, 1, 2, 3])];
+          [next[from], next[to]] = [next[to], next[from]];
+          return { ...value, [viewer.id]: next };
+        });
+        setPairingSelectedIndex(undefined);
+      };
       const selectForSwap = (position: number) => {
         if (pairingSelectedIndex === undefined) {
           setPairingSelectedIndex(position);
@@ -707,33 +877,17 @@ export default function App() {
           setPairingSelectedIndex(undefined);
           return;
         }
-        setPairingOrder((value) => {
-          const next = [...(value[viewer.id] ?? [0, 1, 2, 3])];
-          [next[pairingSelectedIndex], next[position]] = [next[position], next[pairingSelectedIndex]];
-          return { ...value, [viewer.id]: next };
-        });
-        setPairingSelectedIndex(undefined);
+        swapPositions(pairingSelectedIndex, position);
       };
       return (
         <>
-          <div className="action-title">{displayName(viewer.id)} · 摆两扑</div>
-          <p className="pairing-instruction">左边两张一扑，右边两张一扑。点两张牌即可交换位置。</p>
-          <div className="direct-pairing-hand" aria-label="调整四张牌的分扑位置">
-            {order.map((cardIndex, position) => (
-              <button
-                key={`${viewer.cards[cardIndex].suit}-${viewer.cards[cardIndex].rank}`}
-                className={pairingSelectedIndex === position ? 'selected' : ''}
-                onClick={() => selectForSwap(position)}
-                aria-label={`第${position + 1}张牌 ${viewer.cards[cardIndex].rank}，点击交换位置`}
-              >
-                <CardView card={viewer.cards[cardIndex]} />
-              </button>
-            ))}
-          </div>
-          <div className="direct-pairing-labels" aria-hidden="true">
-            <span>左扑{leftPreview.type === 'leopard' ? ' · 豹' : ''}</span>
-            <span>右扑{rightPreview.type === 'leopard' ? ' · 豹' : ''}</span>
-          </div>
+          <PairingHand
+            key={viewer.id}
+            cards={order.map((index) => viewer.cards[index])}
+            selectedPosition={pairingSelectedIndex}
+            onSelect={selectForSwap}
+            onSwap={swapPositions}
+          />
           {isWaterFish && <span className="water-fish-badge">水鱼</span>}
           <button
             className="confirm-button"
@@ -832,36 +986,35 @@ export default function App() {
       if (viewerId !== target.id) return <p className="action-hint">当前轮到 {displayName(target.id)} 响应。</p>;
 
       if (target.declaration === 'open' && target.dealerAction === 'kill') {
-        const indexes = cardIndexesForSide(target, counterSide);
-        const internalPair = pairRoleForSide(target, counterSide);
+        const cards = (['left', 'right'] as const).flatMap((side) =>
+          cardIndexesForSide(target, side).map((index) => ({ index, role: pairRoleForSide(target, side) })));
+        const selected = cards.find((card) => card.index === counterReveal);
         return (
           <>
             <div className="action-title">开牌被杀 · {displayName(target.id)} 响应</div>
             <div className="primary-actions">
-              <button onClick={() => dispatch({ type: 'PLAYER_RESPOND', actorId: target.id, response: 'accept' })}>同意 · -1</button>
+                <button onClick={() => dispatch({ type: 'PLAYER_RESPOND', actorId: target.id, response: 'accept' })}>同意 · 记 1 杯</button>
             </div>
             <div className="counter-panel">
-              <span>或选择单扑反攻：</span>
-              <div className="target-tabs">
-                <button className={counterSide === 'left' ? 'selected' : ''} onClick={() => { setCounterSide('left'); setCounterReveal(undefined); }}>反攻左扑</button>
-                <button className={counterSide === 'right' ? 'selected' : ''} onClick={() => { setCounterSide('right'); setCounterReveal(undefined); }}>反攻右扑</button>
-              </div>
-              <div className="selectable-cards">
-                {indexes.map((index) => (
-                  <button key={index} className={counterReveal === index ? 'selected-card' : ''} onClick={() => setCounterReveal(index)}>
-                    <CardView card={target.cards[index]} compact marker={counterReveal === index ? '反攻标记' : undefined} />
+              <span>点一张牌，用它所在的扑反攻</span>
+              <div className="fanned-hand selectable-cards counter-hand">
+                {cards.map(({ index, role }) => (
+                  <button key={index} aria-pressed={counterReveal === index}
+                    aria-label={`${role === 'big' ? '大扑' : '小扑'}，${SUIT_NAME[target.cards[index].suit]}${target.cards[index].rank}`}
+                    className={counterReveal === index ? 'selected-card' : ''} onClick={() => setCounterReveal(index)}>
+                    <CardView card={target.cards[index]} compact />
                   </button>
                 ))}
               </div>
               <button
                 className="danger-action"
-                disabled={counterReveal === undefined}
-                onClick={() => dispatch({
+                disabled={!selected}
+                onClick={() => selected && dispatch({
                   type: 'PLAYER_RESPOND',
                   actorId: target.id,
                   response: 'counter',
-                  pair: internalPair,
-                  revealCardIndex: counterReveal,
+                  pair: selected.role,
+                  revealCardIndex: selected.index,
                 })}
               >
                 确认反攻 · 4 倍
@@ -891,22 +1044,31 @@ export default function App() {
       ) : <p className="action-hint">结算已生成，等待庄家确认结束本局。</p>;
     }
 
-    return <p className="action-hint">本局已结束。点击顶部“开始新一局”继续。</p>;
+    return mode === 'online' && viewerId !== round.dealerId
+      ? <p className="action-hint">等待庄家开始新一局。</p>
+      : null;
   };
 
   if (mode === 'menu') {
     return (
       <main className="app-shell">
         <header className="topbar">
-          <div><span className="eyebrow">Web / H5 MVP</span><h1>水鱼牌桌</h1></div>
+          <h1>水鱼牌桌</h1>
         </header>
         <section className="welcome-panel mode-picker">
           <div className="welcome-icon">♠</div>
           <h2>选择游戏方式</h2>
           <p>联机房间适合多台手机一起玩；单机试玩仍可在一台设备上走完整流程。</p>
           <div className="mode-actions">
-            <button onClick={() => setMode('online')}>创建 / 加入联机房间</button>
-            <button className="secondary-button" onClick={() => setMode('local')}>单机试玩</button>
+            {savedSession() && <button onClick={() => { session.current = savedSession(); setMode('online'); }}>回到上次的房间</button>}
+            <button onClick={() => {
+              session.current = null;
+              currentRoom.current = null;
+              setOnlineRoom(null);
+              setReturnNotice('');
+              setMode('online');
+            }}>创建 / 加入联机房间</button>
+            <button className="secondary-button" onClick={() => setMode('local')}>{localRound ? '继续单机牌局' : '单机试玩'}</button>
           </div>
         </section>
       </main>
@@ -914,6 +1076,7 @@ export default function App() {
   }
 
   if (mode === 'online' && !onlineRoom) {
+    const hasSeat = roomIntent === 'join' && roomCode.trim().length === 6 && savedSession(roomCode.trim().toUpperCase());
     return (
       <main className="app-shell">
         <header className="topbar">
@@ -928,23 +1091,24 @@ export default function App() {
             <button type="button" className={roomIntent === 'create' ? 'selected' : ''} onClick={() => setRoomIntent('create')}>创建房间</button>
             <button type="button" className={roomIntent === 'join' ? 'selected' : ''} onClick={() => setRoomIntent('join')}>加入房间</button>
           </div>
-          <label>你的昵称<input value={playerNameInput} onChange={(event) => setPlayerNameInput(event.target.value)} maxLength={16} placeholder="输入昵称" required /></label>
+          {!hasSeat && <label>你的昵称<input value={playerNameInput} onChange={(event) => setPlayerNameInput(event.target.value)} maxLength={16} placeholder="输入昵称" required /></label>}
           {roomIntent === 'create' ? (
             <label>房间名称<input value={roomName} onChange={(event) => setRoomName(event.target.value)} maxLength={16} required /></label>
           ) : (
             <label>六位房间号<input value={roomCode} onChange={(event) => setRoomCode(event.target.value.toUpperCase())} maxLength={6} placeholder="例如 A1B2C3" required /></label>
           )}
           <button className="primary-button" disabled={connectionState !== 'connected'}>
-            {connectionState === 'connected' ? roomIntent === 'create' ? '创建房间' : '加入房间' : '正在连接牌局服务…'}
+            {connectionState === 'connected' ? roomIntent === 'create' ? '创建房间' : hasSeat ? '回到我的座位' : '加入房间' : '正在连接牌局服务…'}
           </button>
-          {errorMessage && <div className="error-banner"><strong>无法进入房间</strong><span>{errorMessage}</span></div>}
+          {errorMessage && <div className="error-banner" role="alert"><strong>无法进入房间</strong><span>{errorMessage}</span></div>}
         </form>
       </main>
     );
   }
 
-  if (mode === 'online' && onlineRoom && !round) {
+  if (mode === 'online' && onlineRoom && (!round || !viewer)) {
     const amDealer = onlineRoom.selfId === 'dealer';
+    const hasDisconnectedPlayer = onlineRoom.players.some((player) => !player.connected);
     return (
       <main className="app-shell">
         <header className="topbar">
@@ -952,53 +1116,68 @@ export default function App() {
           <button className="text-button" onClick={() => setMode('menu')}>返回首页</button>
         </header>
         <section className="waiting-room">
-          <div className="room-code-card"><span>房间号</span><strong>{onlineRoom.id}</strong><small>把房间号发给其他玩家</small></div>
+          <RoomInvite roomId={onlineRoom.id} lanOrigin={lanOrigin} />
           <div className="room-player-list">
             {onlineRoom.players.map((player) => (
               <div className="room-player" key={player.id}>
                 <span className={player.connected ? 'online-dot' : 'offline-dot'} />
                 <strong>{player.name}</strong>
-                <span>{player.isDealer ? '庄家' : '闲家'}{player.id === onlineRoom.selfId ? ' · 我' : ''}</span>
+                <span>{player.isDealer ? '庄家' : '闲家'}{player.id === onlineRoom.selfId ? ' · 我' : ''}{!player.connected ? ' · 已离线' : ''}</span>
               </div>
             ))}
           </div>
+          <div className="table-options">{amDealer && dealChoice}{soundToggle}</div>
+          {history.length > 0 && slip}
           {amDealer ? (
-            <button className="primary-button" onClick={startRound} disabled={onlineRoom.players.length < 2 || onlineRoom.players.some((player) => !player.connected)}>
-              {onlineRoom.players.length < 2 ? '等待闲家加入' : '开始游戏'}
+            <button className="primary-button" onClick={startRound} disabled={onlineRoom.players.length < 2 || hasDisconnectedPlayer}>
+              {onlineRoom.players.length < 2 ? '等待闲家加入' : hasDisconnectedPlayer ? '等待玩家重新连接' : '开始游戏'}
             </button>
           ) : <p className="waiting-hint">等待庄家开始游戏…</p>}
-          {errorMessage && <div className="error-banner"><strong>暂时无法开始</strong><span>{errorMessage}</span></div>}
+          {errorMessage && <div className="error-banner" role="alert"><strong>暂时无法开始</strong><span>{errorMessage}</span></div>}
         </section>
       </main>
     );
+  }
+
+  if (mode === 'local' && handoffTargetId && localRound) {
+    return <HandoffPeek key={handoffTargetId} name={playerName(handoffTargetId)}
+      cards={localRound.players[handoffTargetId].cards} renderCard={(card) => <CardView card={card} />} onAccept={acceptHandoff} />;
   }
 
   return (
     <main className="app-shell">
       <header className={`topbar ${round ? 'compact-topbar' : ''}`}>
         <div>
-          <span className="eyebrow">{mode === 'online' ? `${onlineRoom?.name} · 房间 ${onlineRoom?.id}` : '单机试玩 MVP'}</span>
+          <span className="eyebrow">{mode === 'online' ? `${onlineRoom?.name} · 房间 ${onlineRoom?.id}` : '单机试玩'}</span>
           <h1>水鱼牌桌</h1>
         </div>
         <div className="round-controls">
           {mode === 'local' ? (
             <>
+              {(!round || round.phase === 'ROUND_END') && dealChoice}
               <label>
                 闲家
                 <select value={playerCount} onChange={(event) => setPlayerCount(Number(event.target.value))} disabled={Boolean(round && round.phase !== 'ROUND_END')}>
                   {[2, 3, 4].map((count) => <option key={count} value={count}>{count} 人</option>)}
                 </select>
               </label>
-              <button onClick={startRound}>{round ? '开始新一局' : '创建模拟游戏'}</button>
+              {round?.phase === 'ROUND_END' && <button onClick={startRound}>开始新一局</button>}
+              <button className="text-button" onClick={() => { setFreshDeal(false); setReactions({}); setMode('menu'); }}>返回首页</button>
             </>
           ) : (
             <>
-              {round?.phase === 'ROUND_END' && viewerId === 'dealer' && <button onClick={startRound}>开始新一局</button>}
+              {round?.phase === 'ROUND_END' && viewerId === 'dealer' && <>{dealChoice}<button onClick={startRound}>开始新一局</button></>}
               <button className="secondary-button" onClick={() => setMode('menu')}>退出牌桌</button>
             </>
           )}
+          {soundToggle}
         </div>
       </header>
+      {round?.phase === 'ROUND_END' && roundError}
+      {mode === 'online' && (connectionState !== 'connected' || returnNotice) && <div className="return-notice" role="status">
+        {connectionState !== 'connected' ? '正在重新连接牌桌…' : returnNotice}
+        {connectionState === 'connected' && <button aria-label="关闭返桌提示" onClick={() => setReturnNotice('')}>×</button>}
+      </div>}
 
       {!round ? (
         <section className="welcome-panel">
@@ -1010,27 +1189,17 @@ export default function App() {
       ) : (
         <>
           <section className="table-toolbar">
-            <div className="table-phase">
+            <div className="table-phase" role="status">
               <strong>{PHASE_LABEL[round.phase]}</strong>
-              {round.currentTargetId && <span>· {displayName(round.currentTargetId)}</span>}
+              {roundActorId && <span>· {roundActorId === viewerId ? '轮到你' : `轮到 ${displayName(roundActorId)}`}</span>}
             </div>
             <div className="current-holder">
-              <span>{mode === 'online' ? '当前玩家' : '当前拿手机'}</span>
               <strong>{displayName(viewerId)} · 我</strong>
             </div>
           </section>
 
-          {errorMessage && (
-            <div className="error-banner">
-              <strong>{errorMessage.includes('花色') ? '该牌局需要补充花色规则' : '当前操作无法执行'}</strong>
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          <section className={`game-table player-count-${round.playerOrder.length - 1}`}>
-            <div className="table-logo">
-              <span>水鱼</span>
-            </div>
+          <TableExperience key={`${mode}:${onlineRoom?.id ?? 'local'}:${history.length}`} round={round} viewerId={viewerId}
+            resolveName={displayName} animateDeal={freshDeal} sound={sound} renderCard={(card) => <CardView card={card} compact />}>
             {round.playerOrder.map((id) => {
               const interactionFocused = (
                 round.phase === 'DEALER_ACTION' || round.phase === 'PLAYER_RESPONSE'
@@ -1048,31 +1217,42 @@ export default function App() {
                   state={round}
                   viewerId={viewerId}
                   player={round.players[id]}
-                  displayName={displayName(id)}
+                  seatName={<SeatReactions key={viewerId} own={id === viewerId} seatName={displayName(id)} onSend={sendReaction}
+                    reaction={reactions[id]} sound={sound} />}
+                  coaster={<SeatCoaster playerId={id} players={players} history={history} />}
+                  deck={id === viewerId && id === round.dealerId && round.phase === 'DEALING'
+                    ? <DealerDeck round={round} nameOf={displayName} onDeal={(targetId, count) =>
+                      dispatch({ type: 'DEAL', actorId: viewerId, targetId, count })} /> : undefined}
                   actionFlash={actionFlash}
                   interactionSeat={interactionSeat}
                   dimmed={dimmed}
                 />
               );
             })}
+          </TableExperience>
+
+          <section className={`player-dock ${round.phase === 'PAIRING' ? 'pairing-dock' : ''}`} aria-label="手牌和操作">
+            {viewer && round.phase !== 'PAIRING' && (
+              <div className="player-dock-hand">
+                <div className="dock-player-label">
+                  <strong>我的手牌</strong>
+                  <span>{statusLabel(round, viewer)}{drinkTotalForPlayer(round, viewer.id) > 0 ? ` · 🍺 ${drinkAmountLabel(drinkTotalForPlayer(round, viewer.id))}` : ''}</span>
+                </div>
+                {viewer.hand ? <LockedGrouping player={viewer} /> : <FanHand cards={viewer.cards} compact />}
+              </div>
+            )}
+            <div className="action-panel">
+              {renderActionPanel()}
+              {round.phase !== 'ROUND_END' && roundError}
+            </div>
           </section>
 
           {round.results.length > 0 && (
             <section className="results-panel">
               <div className="panel-heading">
-                <div>
-                  <span className="eyebrow">逐家结算 · 酒杯实时累积</span>
-                  <h2>本局酒杯</h2>
-                </div>
+                <h2>本局酒杯</h2>
+                {slip}
               </div>
-
-              {round.results.some(resultWasCompared) && (
-                <div className="showdown-list">
-                  {round.results.filter(resultWasCompared).map((result) => (
-                    <ComparisonDetail key={result.playerId} state={round} result={result} resolveName={displayName} />
-                  ))}
-                </div>
-              )}
 
               <div className="settlement-list">
                 {round.results.map((result) => (
@@ -1087,35 +1267,20 @@ export default function App() {
                   </div>
                 ))}
               </div>
+
+              {round.results.some(resultWasCompared) && (
+                <details className="showdown-list">
+                  <summary>比牌明细</summary>
+                  {round.results.filter(resultWasCompared).map((result) => (
+                    <ComparisonDetail key={result.playerId} state={round} result={result} resolveName={displayName} />
+                  ))}
+                </details>
+              )}
             </section>
           )}
 
-          <section className={`player-dock ${round.phase === 'PAIRING' ? 'pairing-dock' : ''}`}>
-            {viewer && round.phase !== 'PAIRING' && (
-              <div className="player-dock-hand">
-                <div className="dock-player-label">
-                  <strong>我的手牌 · {displayName(viewer.id)}</strong>
-                  <span>{statusLabel(round, viewer)}{drinkTotalForPlayer(round, viewer.id) > 0 ? ` · 🍺 ${drinkAmountLabel(drinkTotalForPlayer(round, viewer.id))}` : ''}</span>
-                </div>
-                {viewer.hand ? <LockedGrouping player={viewer} /> : <FanHand cards={viewer.cards} compact />}
-                {isWaterFish(round, viewer) && <span className="water-fish-badge">水鱼</span>}
-              </div>
-            )}
-            <div className="action-panel">
-              {renderActionPanel()}
-            </div>
-          </section>
-
-          {mode === 'local' && handoffTargetId && (
-            <section className="handoff-screen" aria-modal="true" role="dialog" aria-labelledby="handoff-title">
-              <div className="handoff-card">
-                <span className="handoff-kicker">轮到下一位</span>
-                <h2 id="handoff-title">把手机交给 {playerName(handoffTargetId)}</h2>
-                <p>牌面已遮住。其他人不要看屏幕。</p>
-                <button onClick={acceptHandoff}>我是 {playerName(handoffTargetId)} · 查看手牌</button>
-              </div>
-            </section>
-          )}
+          {!round.results.length && slip}
+          {mode === 'online' && round.phase === 'ROUND_END' && onlineRoom && <RoomInvite roomId={onlineRoom.id} lanOrigin={lanOrigin} />}
         </>
       )}
     </main>

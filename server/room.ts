@@ -1,9 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { createRound, dispatchRound, type RoundAction, type RoundState } from '../shared/game/state-machine.js';
+import { beginTableRound, recordTableAction, type TableHistory } from '../shared/game/table-history.js';
 import type { Card, Rank, Suit } from '../shared/game/types.js';
 import { createRoundView } from '../shared/game/view.js';
-import type { RoomReply, RoomSession, RoomView } from '../shared/room/protocol.js';
+import type { ReactionKind, RoomReaction, RoomReply, RoomSession, RoomView } from '../shared/room/protocol.js';
 
 const SUITS: readonly Suit[] = ['spades', 'hearts', 'clubs', 'diamonds'];
 const RANKS: readonly Rank[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -21,6 +24,7 @@ type Room = {
   name: string;
   status: 'waiting' | 'playing';
   players: RoomPlayer[];
+  history: TableHistory;
   round?: RoundState;
 };
 
@@ -41,7 +45,33 @@ function createDeck(): Card[] {
 export class RoomManager {
   private readonly rooms = new Map<string, Room>();
 
-  constructor(private readonly deckFactory: () => Card[] = createDeck) {}
+  constructor(private readonly deckFactory: () => Card[] = createDeck, private readonly dataDirectory?: string) {
+    if (!dataDirectory) return;
+    mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+    for (const name of readdirSync(dataDirectory)) {
+      if (!/^[0-9A-F]{6}\.json$/.test(name)) continue;
+      const room: Room = JSON.parse(readFileSync(join(dataDirectory, name), 'utf8'));
+      if (name !== `${room.id}.json` || !Array.isArray(room.players) || !Array.isArray(room.history)) {
+        throw new Error(`房间存档格式错误：${name}`);
+      }
+      for (const player of room.players) player.connected = false;
+      this.rooms.set(room.id, room);
+    }
+  }
+
+  private save(room: Room): void {
+    if (this.dataDirectory) {
+      const path = join(this.dataDirectory, `${room.id}.json`);
+      // Publish the new room only after the complete replacement file is on disk.
+      try {
+        writeFileSync(`${path}.tmp`, JSON.stringify(room), { mode: 0o600, flush: true });
+        renameSync(`${path}.tmp`, path);
+      } catch {
+        throw new Error('房间进度保存失败，请检查磁盘后重试。');
+      }
+    }
+    this.rooms.set(room.id, room);
+  }
 
   createRoom(roomName: string, playerName: string): RoomReply {
     let roomId = '';
@@ -60,8 +90,9 @@ export class RoomManager {
       name: cleanName(roomName, '水鱼牌局'),
       status: 'waiting',
       players: [dealer],
+      history: [],
     };
-    this.rooms.set(roomId, room);
+    this.save(room);
     return this.success(room, dealer);
   }
 
@@ -77,14 +108,15 @@ export class RoomManager {
       token: randomUUID(),
       connected: true,
     };
-    room.players.push(player);
-    return this.success(room, player);
+    const next = { ...room, players: [...room.players, player] };
+    this.save(next);
+    return this.success(next, player);
   }
 
   resume(session: RoomSession): RoomReply {
     const room = this.rooms.get(session.roomId);
     const player = room?.players.find((item) => item.id === session.playerId && item.token === session.token);
-    if (!room || !player) return { ok: false, error: '房间身份已失效，请重新加入。' };
+    if (!room || !player) return { ok: false, code: 'invalid-session', error: '房间身份已失效，请重新加入。' };
     player.connected = true;
     return this.success(room, player);
   }
@@ -95,7 +127,7 @@ export class RoomManager {
     if (player) player.connected = false;
   }
 
-  start(session: RoomSession): void {
+  start(session: RoomSession, manual = false): void {
     const { room, player } = this.requireSession(session);
     if (player.id !== 'dealer') throw new Error('只有庄家可以开始新一局。');
     if (room.players.length < 2) throw new Error('至少需要一名闲家才能开始。');
@@ -108,18 +140,31 @@ export class RoomManager {
       deck: this.deckFactory(),
       closedMultiplier: 2,
     });
-    for (const id of round.playerOrder) {
-      round = dispatchRound(round, { type: 'DEAL', actorId: 'dealer', targetId: id, count: 4 });
+    if (!manual) {
+      for (const id of round.playerOrder) {
+        round = dispatchRound(round, { type: 'DEAL', actorId: 'dealer', targetId: id, count: 4 });
+      }
     }
-    room.round = round;
-    room.status = 'playing';
+    this.save({ ...room, round, history: beginTableRound(room.history, round), status: 'playing' });
   }
 
   dispatch(session: RoomSession, action: RoundAction): void {
     const { room, player } = this.requireSession(session);
     if (!room.round) throw new Error('牌局尚未开始。');
-    room.round = dispatchRound(room.round, { ...action, actorId: player.id });
-    if (room.round.phase === 'ROUND_END') room.status = 'waiting';
+    const submitted = { ...action, actorId: player.id };
+    const next = dispatchRound(room.round, submitted);
+    this.save({
+      ...room,
+      round: next,
+      history: recordTableAction(room.history, room.round, submitted, next),
+      status: next.phase === 'ROUND_END' ? 'waiting' : 'playing',
+    });
+  }
+
+  reaction(session: RoomSession, kind: ReactionKind): RoomReaction {
+    const { room, player } = this.requireSession(session);
+    if (kind !== 'knock' && kind !== 'laugh' && kind !== 'nudge') throw new Error('未知的桌边互动。');
+    return { roomId: room.id, playerId: player.id, kind };
   }
 
   view(roomId: string, playerId: string): RoomView {
@@ -137,7 +182,8 @@ export class RoomManager {
         isDealer: item.id === 'dealer',
         connected: item.connected,
       })),
-      round: room.round ? createRoundView(room.round, player.id) : undefined,
+      history: room.history,
+      round: room.round?.players[player.id] ? createRoundView(room.round, player.id) : undefined,
     };
   }
 
